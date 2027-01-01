@@ -66,10 +66,13 @@ GiftSoldierMenu::GiftSoldierMenu(BattleUnit *battleUnit, int currentOwnerId)
 	init(currentOwnerId);
 }
 
-void GiftSoldierMenu::init(int currentOwnerId)
+/**
+ * The players that a soldier or a unit can go to: everybody but its owner, in a PvP campaign only players of the same side.
+ * @param currentOwnerId The owner's number.
+ * @return Number and name of each, in the order of the buttons.
+ */
+std::vector<std::pair<int, std::string> > GiftSoldierMenu::targetsFor(int currentOwnerId)
 {
-	_screen = false;
-
 	// One button per player that is not the current owner. The same target
 	// list is used for campaign soldiers and Custom Battle units so Custom
 	// Battle does not silently transfer to an assumed two-player target.
@@ -114,7 +117,14 @@ void GiftSoldierMenu::init(int currentOwnerId)
 		}
 		targets.push_back(std::make_pair(playerId, name));
 	}
+	return targets;
+}
 
+void GiftSoldierMenu::init(int currentOwnerId)
+{
+	_screen = false;
+
+	const std::vector<std::pair<int, std::string> > targets = targetsFor(currentOwnerId);
 	const int btnHeight = 16;
 	const int btnSpacing = 4;
 	const int windowWidth = 240;

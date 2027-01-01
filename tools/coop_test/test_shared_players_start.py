@@ -6,8 +6,8 @@ One start in which player 4 has a slow line, so that its copy arrives last. The 
              still loads: nobody waits for the slowest one.
   naming     the host picks a site and types a name: every client's name window shows what the host's field shows.
   names      the host confirms the name. While player 4 still loads the finished world, the host's window names player 4,
-             does not name anybody whose world is loaded, and has no BEGIN. BEGIN comes when the last one is in.
-  begin      the host presses BEGIN: everybody is on the globe with one and the same world.
+             does not name anybody whose world is loaded, and has no BEGIN. It closes by itself when the last one is in.
+  begin      then everybody is on the globe with one and the same world, and nobody has pressed anything.
 Then a second start:
   come_back  player 3's game ends while the host names the base. The window of the others names player 3 and nobody else.
              Meanwhile the placement stands still, the host cannot type on. Player 3 joins again and has the name window
@@ -122,16 +122,23 @@ def start(r):
             return p.names[slow] in title and not any(p.names[n] in title for n in fast)
         session.click_widget_ready(p.host, "OK")
         named = until(last_one_named, SLOW_S)
-        begin = until(lambda: session.everybody_is_back(p.host), SLOW_S)
-        r.check("names", named and begin, dict(seen, **{"the wait ends by itself": begin}))
+        offered = []
+
+        def closed():
+            w = p.host.ok({"cmd": "coop_dialog_info"})
+            if w.get("present") and w.get("backVisible"):
+                offered.append(w.get("backText"))
+            return not w.get("present")
+        gone = until(closed, SLOW_S)
+        r.check("names", named and gone and not offered, dict(seen, **{"closed by itself": gone, "buttons": offered[:1]}))
 
         # begin
-        p.begin()
+        p.wait_globe()
         p.slow(slow)
         months = [gc.ok({"cmd": "geo_state"})["monthsPassed"] for gc in p.all]
         r.check("begin", all(stack(gc)[-1] == "GeoscapeState" and not boxes(gc) for gc in p.all)
                 and set(months) == {0}, {"stacks": [stack(gc) for gc in p.all], "months": months})
-        p.assert_worlds_equal("after BEGIN")
+        p.assert_worlds_equal("the campaign has begun")
         p.finish()
 
 

@@ -825,18 +825,20 @@ Json::Value eventMark(Game* game);
 /// world against the mark and sends the host-origin `geo_event` command: the exact result (absolute) plus the
 /// window's picks as ids, never rendered text. No-op on a null mark or a state that is not a GeoscapeEventState.
 void hostGeoEvent(Game* game, const RuleEvent& rule, const Json::Value& mark, State* eventState);
-/// HOST, in the arc loop right after vanilla grants an arc topic - remembers the Ufopaedia article vanilla opens
-/// for it (the lookup, else the topic) for the next research_grant. No-op unless this machine is the SHARED host or
-/// the host of a PvP campaign on one world where the host plays the aliens.
-void noteGrantArticle(Game* game, const RuleResearch* research);
+/// HOST, in the arc loop when vanilla grants an arc topic - remembers the Ufopaedia article vanilla opens for it (the
+/// lookup, else the topic) for the next research_grant, and whose it is (@a players, none named: everybody's). No-op
+/// unless this machine is the SHARED host, the host of a PvP campaign on one world where the host plays the aliens, or
+/// any host in the campaign's first month.
+void noteGrantArticle(Game* game, const RuleResearch* research, const std::vector<std::string>& players);
 /// HOST, after a research grant outside the lab (mission-site despawn, arc scripts, in PvP a geoscape event) that started at @a mark (eventMark):
 /// sends research_grant (research, diary, statuses, popped, lab lists, id counters, noted articles; score if @a withScore). No-op on a null mark or no change.
 /// SHARED and PvP on one world. Where the host plays the aliens the noted articles are the X-COM player's: they go along
-/// once it holds the host's world (at once, else sendHeldXcomArticles).
+/// once it holds the host's world (at once, else sendHeldArticles). The same wait holds for everybody's articles of
+/// the campaign's first day: the first world carries its research, but no window.
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore);
-/// HOST, when the client's load of a streamed world closes: sends the arc articles that wait for the X-COM player of a
-/// PvP campaign on one world where the host plays the aliens. No-op anywhere else or when none waits.
-void sendHeldXcomArticles(Game* game);
+/// HOST, when a client's load of a streamed world closes: sends the arc articles that wait until everybody holds the
+/// world, each to its own players. No-op when none waits.
+void sendHeldArticles(Game* game);
 /// REPLICA - shows the event windows that arrived while this machine was off the geoscape (or on its
 /// debriefing); called from GeoscapeState::init. No-op on the host and when nothing is queued.
 void flushEventWindows(Game* game, GeoscapeState* gs);
@@ -954,6 +956,8 @@ int lastOrderNumber();
 void resetStats();
 /// the replica's queued shared_apply count (update() step 2's queue). Read-only.
 int applyQueueDepth();
+/// HOST, read-only: how many arc articles wait until everybody holds the world (sendHeldArticles).
+int heldArticleCount();
 
 /**
  * The battle hash buckets (BattleHashSet / battleHashBucketValue /

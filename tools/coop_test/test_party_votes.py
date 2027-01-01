@@ -169,6 +169,11 @@ def crew(p):
                                                 if s["craftId"] == craft["id"]} >= set(ids))
 
 
+def base_of(p, seat):
+    """The place in the list of this player's base in a Separate campaign: the bases stand in the order in which they came."""
+    return [b["name"] for b in p.host.ok({"cmd": "geo_state"})["bases"]].index(p.bases[seat])
+
+
 def transport(p, base=0):
     return next(c for c in p.host.ok({"cmd": "geo_state"})["bases"][base]["crafts"] if c["type"] == CRAFT)
 
@@ -244,17 +249,18 @@ def land_one_yes(p):
 
 
 def land_owner_no(p):
-    fly(p, 2, (2,))
+    base = base_of(p, 2)
+    fly(p, base, (2,))
     stays(p, lambda: all(ASK not in tops(p.seat(n)) for n in (0, 1)), "somebody else is asked about player 3's craft", 1.0)
     p.seat(2).ok({"cmd": "decline_landing"})
-    p.host.wait_for("player 3's craft flies home", lambda: flies_home(p, 2) or None, timeout=10)
+    p.host.wait_for("player 3's craft flies home", lambda: flies_home(p, base) or None, timeout=10)
     p.wait_all("the globe", lambda gc: tops(gc) == [GLOBE], timeout=10)
-    p.host.ok({"cmd": "craft_force", "base": p.host.ok({"cmd": "geo_state"})["bases"][2]["name"], "craft_id": transport(p, 2)["id"],
+    p.host.ok({"cmd": "craft_force", "base": p.bases[2], "craft_id": transport(p, base)["id"],
                "craft_type": CRAFT, "status": "STR_READY"})
 
 
 def land_owner_yes(p):
-    fly(p, 2, (2,))
+    fly(p, base_of(p, 2), (2,))
     p.seat(2).ok({"cmd": "confirm_landing"})
     p.wait_all("everybody is in the battle", in_battle, timeout=90)
     p.enter_battle()

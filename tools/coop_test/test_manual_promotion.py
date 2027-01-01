@@ -10,7 +10,7 @@ separate_nationality (the client's flag change on its own soldier reaches the ho
 promotion and a flag change the client sends for a host soldier are refused with "Not one of your soldiers"; nothing
 changes); separate_reload (the host saves and loads the campaign, the client rejoins: both hold the client's changes);
 separate_auto_promotions (last: every soldier of both players staged squaddie on both machines, the host's Skyranger
-fights a battle alone and both vote to abort it: the automatic promotions count only the host's own soldiers,
+fights a battle alone and the host aborts it, nobody else is asked: the automatic promotions count only the host's own soldiers,
 floor(host's N/5) sergeants, and promote none of the client's soldiers, on both machines).
 S0: S1, S2 (client-owned), S3 (host-owned) -> squaddie, client then host; floor(N/5) - 1 others -> sergeant; one
 sergeant opening on both (guard). A build where a Separate client's promotion and flag change stay on the client fails
@@ -382,8 +382,8 @@ def row_separate_reload(r, x):
 
 def battle_to_geoscape(r, x):
     """The host's Skyranger (only the host's soldiers aboard) lands at a new site beside HostBase, both machines enter
-    the battle, the host OKs its equip screen, the host asks to abort and the client votes yes; both machines close
-    the after-battle screens back to the geoscape."""
+    the battle, the host OKs its equip screen and aborts. The client has no soldier there, so it is not asked; both
+    machines close the after-battle screens back to the geoscape."""
     h, c = x.host, x.client
     sep_fixture.fly_to_new_site(h, c, h)
     h.ok({"cmd": "confirm_landing"})
@@ -405,7 +405,13 @@ def battle_to_geoscape(r, x):
     ok = all(abort_flow.top(gc) == "BattlescapeState" for gc in (h, c))
     guard(r, x, "both on the battle screen", ok, f"tops {[abort_flow.top(gc) for gc in (h, c)]}")
     time.sleep(2)
-    abort_flow.vote_abort(h, c, h)
+    voters = session.abort_voters(h, c)
+    guard(r, x, "only the host has soldiers in the battle", not voters, f"also asked: {[gc.name for gc in voters]}")
+    h.ok({"cmd": "battle_action", "action": "abort"})
+    h.wait_for("the host's abort window", lambda: abort_flow.has(h, "AbortMissionState") or None, timeout=30, interval=0.1)
+    pressed = h.cmd({"cmd": "dismiss_popup"})
+    guard(r, x, "the host's abort window closed with OK", pressed.get("handled") == "AbortMissionState", str(pressed))
+    session.abort_answers(h, voters, [c])   # the battle ends by itself, and the client is not asked
     for gc in (h, c):
         sep_templates.drain_to_geoscape(gc)
 

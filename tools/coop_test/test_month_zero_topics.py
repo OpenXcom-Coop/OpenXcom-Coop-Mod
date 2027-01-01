@@ -9,6 +9,7 @@ that gives its topic on the first day.
 Cells per layout:
   first_base  the campaign's first base belongs to the player who built first
   topics      on every machine both X-COM players have the topic
+  pages       its Ufopaedia page opened once for both X-COM players, and not for the host
 Exit 0 only when every cell passes, else 1.
 
 Run:  python tools/coop_test/test_month_zero_topics.py [in_order] [last_first]   (default: both)
@@ -20,6 +21,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import geo  # noqa: E402
 import party  # noqa: E402
 import pvp_party  # noqa: E402
 
@@ -41,6 +43,12 @@ research:
   - name: {TOPIC}
     cost: 1000
     dependencies: [{TOPIC}_LOCK]
+ufopaedia:
+  - id: {TOPIC}
+    type_id: 8
+    section: STR_ALIEN_RESEARCH_UC
+    requires: [{TOPIC}]
+    text: {TOPIC}
 arcScripts:
   - type: STR_MONTH_ZERO_ARC
     firstMonth: 0
@@ -89,6 +97,10 @@ def play(name, mod):
         want = {seat: sorted(owners) for seat in pvp_party.seats(p)}
         pvp_party.wait(lambda: {seat: knows(p.seat(seat)) for seat in want} == want, 10)
         cell("topics", {seat: knows(p.seat(seat)) for seat in want}, want)
+        time.sleep(2)   # a page that comes late
+        for seat in want:
+            geo.close_pages(p.seat(seat))
+        cell("pages", {seat: p.seat(seat).pages_closed for seat in want}, {seat: [TOPIC] * (seat in order) for seat in want})
     return results
 
 

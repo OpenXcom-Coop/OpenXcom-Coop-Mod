@@ -65,6 +65,8 @@ public:
 	/// Resolves who currently owns a soldier from its persistent owner id,
 	/// falling back to the local co-op seat.
 	static int resolveOwnerId(Soldier *soldier);
+	/// The players that the dialog offers, {number, name}.
+	static std::vector<std::pair<int, std::string> > targetsFor(int currentOwnerId);
 	void btnGiftClick(Action *action);
 	void btnCancelClick(Action *action);
 
