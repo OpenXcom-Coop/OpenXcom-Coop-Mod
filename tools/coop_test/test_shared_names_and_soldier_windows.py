@@ -291,6 +291,7 @@ def main():
         both = (js.host, js.client)
         try:
             row_resume(both, *rows_names(both))
+            shared_fixture.soldiers_of_two(*both)
             rows_windows(both)
             js.assert_world_equal("the end")
         finally:

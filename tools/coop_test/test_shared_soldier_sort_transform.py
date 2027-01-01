@@ -310,6 +310,7 @@ def main():
     try:
         mod = make_mod(tmp)
         js = shared_fixture.bring_up("jsorttr", (49774, 49775, 49074), mods=[mod])
+        shared_fixture.soldiers_of_two(js.host, js.client)
         host, client = js.host, js.client
         try:
             base = own_base(client, 1)
