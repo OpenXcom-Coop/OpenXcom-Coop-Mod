@@ -55,6 +55,8 @@
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/CoopState.h"
+#include "../CoopMod/CoopPlayerText.h"
+#include "../CoopMod/CrewLock.h"
 
 namespace OpenXcom
 {
@@ -124,6 +126,18 @@ ConfirmLandingState::ConfirmLandingState(Craft *craft, Texture *missionTexture, 
 	std::ostringstream ss;
 	ss << Unicode::TOK_COLOR_FLIP << tr("STR_BEGIN_MISSION");
 	_txtBegin->setText(ss.str());
+
+	// coop: names the soldiers who cannot leave the craft in the first turn
+	const std::vector<std::string> lockedIn = CrewLock::names(_game, _craft->getBase(), _craft);
+	if (!lockedIn.empty())
+	{
+		CoopPlayerText *txtLocked = new CoopPlayerText(206, 18, _window->getX() + 5, _window->getY() + 91);
+		add(txtLocked);
+		txtLocked->setAlign(ALIGN_CENTER);
+		txtLocked->setWordWrap(true);
+		CrewLock::paint(txtLocked, _game, getPalette(), true);
+		CrewLock::write(txtLocked, _game->getLanguage(), "STR_COOP_CREW_LOCKED", lockedIn);
+	}
 
 	SurfaceSet *sprites = _game->getMod()->getSurfaceSet("DayNightIndicator", false);
 	if (sprites != 0)
