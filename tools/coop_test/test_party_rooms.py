@@ -14,6 +14,8 @@ the second one through the relay, because its direct way is blocked.
   battle        a guest's game disappears in the battle. The others stay connected, the host opens a room for the missing
                 player, a stranger is refused, and the missing player comes back over it
   save          a room of a saved game has as many places as the save has players, and refuses every other name
+  lan           a PRIVATE (UDP) room, which the service does not list: every guest finds it on the local network, by its row
+                in the list or by the host's address. With the last place taken, the next one reads that the game is full
 
 Only one game can hold the port for the local network, so each lane of the harness has its own (harness.LAN_PORT).
 
@@ -48,12 +50,12 @@ class RoomParty(party.Party):
     """A party whose guests come through the host's public room. stub: the room service."""
 
     def __init__(self, tag, stub, players=3, **kw):
-        self.stub, self.rooms = stub, []
+        self.stub, self.rooms, self.private = stub, [], False
         super().__init__(tag, players=players, transport="room", **kw)
 
     def _host_lobby(self, campaign):
         self.key = str(next(party.KEYS))
-        self.host.ok({"cmd": "host_menu_host", "visibility": 2, "server": "TestSrv", "port": self.key,
+        self.host.ok({"cmd": "host_menu_host", "visibility": 1 if self.private else 2, "server": "TestSrv", "port": self.key,
                       "player": self.names[0], "password": ""})
         self.host.wait_for("the host's lobby", lambda: session.has_state(self.host, "LobbyMenu"), timeout=60)
         self.new_room()
@@ -71,7 +73,27 @@ class RoomParty(party.Party):
             skirmish_client_at_browser(gc)
         if not listed(gc, self.rooms[-1], 20.0):
             raise AssertionError("the room is not in the list of %s" % self.names[n])
+        if self.private and n % 2:
+            return self.by_address(gc, self.names[n])
         gc.ok({"cmd": "server_list_join", "room": self.rooms[-1], "player": self.names[n]})
+
+    def by_address(self, gc, name):
+        gc.ok({"cmd": "server_list_direct_connect"})
+        gc.wait_for("the window for the address", lambda: session.has_state(gc, "DirectConnect"))
+        gc.ok({"cmd": "direct_connect_join", "ip": "127.0.0.1", "port": self.key, "network": "udp", "player": name})
+
+    def to_menu(self, *games):
+        for gc in games or self.all[1:] + [self.host]:
+            gc.ok({"cmd": "disconnect_to_menu"})
+            gc.wait_for("the main menu", lambda gc=gc: session.states_stripped(gc) == ["MainMenuState"] or None, timeout=60)
+
+    def host_battle(self):
+        self.kind = "battle"
+        for gc in self.all:
+            skirmish_client_at_browser(gc)
+        self.host.ok({"cmd": "server_list_host"})
+        self.host.wait_for("the host window", lambda: session.has_state(self.host, "HostMenu"))
+        self._host_lobby(False)
 
 
 def call(stub, name, **fields):
@@ -158,23 +180,15 @@ def name_in_use(p, name):
 
 
 def row_open(p):
-    p.kind = "battle"
-    for gc in p.all:
-        skirmish_client_at_browser(gc)
-    p.host.ok({"cmd": "server_list_host"})
-    p.host.wait_for("the host window", lambda: session.has_state(p.host, "HostMenu"))
-    p._host_lobby(False)
+    p.host_battle()
     return shown_count(p, 1) + name_in_use(p, p.names[0])
 
 
 def row_address(p):
     gc, answers = p.seat(1), len(p.stub.events("rooms/answer"))
-    gc.ok({"cmd": "server_list_direct_connect"})
-    gc.wait_for("the window for the address", lambda: session.has_state(gc, "DirectConnect"))
-    gc.ok({"cmd": "direct_connect_join", "ip": "127.0.0.1", "port": p.key, "network": "udp", "player": p.names[0]})
+    p.by_address(gc, p.names[0])
     outcome, _, dialog = watch(gc)
-    gc.ok({"cmd": "disconnect_to_menu"})
-    gc.wait_for("the main menu", lambda: session.states_stripped(gc) == ["MainMenuState"] or None)
+    p.to_menu(gc)
     if outcome != "dialog" or "That player name is already in use." not in str(dialog[1]):
         return ["the guest with the host's name: %s %s" % (outcome, dialog)]
     return ["the guest was connected first"] if len(p.stub.events("rooms/answer")) != answers else []
@@ -247,14 +261,10 @@ def row_battle(p):
 
 
 def row_save(p):
-    for gc in p.all[1:] + [p.host]:
-        gc.ok({"cmd": "disconnect_to_menu"})
-        gc.wait_for("the main menu", lambda gc=gc: session.states_stripped(gc) == ["MainMenuState"] or None, timeout=60)
+    p.to_menu()
     p.start_campaign("shared")
     p.host.ok({"cmd": "save_game", "file": SAVE})
-    for gc in p.all[1:] + [p.host]:
-        gc.ok({"cmd": "disconnect_to_menu"})
-        gc.wait_for("the main menu", lambda gc=gc: session.states_stripped(gc) == ["MainMenuState"] or None, timeout=60)
+    p.to_menu()
     p.kind = "shared"
     h = p.host
     h.ok({"cmd": "load_save_menu", "file": SAVE})
@@ -264,6 +274,32 @@ def row_save(p):
     return said("places", settles(lambda: in_list(p.stub, room), "1/%d" % p.players)) \
         + said("a name that is not in the save", settles(lambda: stranger(p.stub, room, "Stranger"), "not_in_campaign", 0)) \
         + said("a name of the save", settles(lambda: stranger(p.stub, room, p.names[-1]), "answered", 0))
+
+
+def row_lan(p):
+    p.to_menu()
+    p.private = True
+    p.host_battle()
+    room, fails = p.rooms[-1], []
+    for n in range(1, p.players):
+        gc = p.seat(n)
+        skirmish_client_at_browser(gc)
+        row = listed(gc, room, 20.0) or {}
+        if row.get("players") != "%d/%d" % (n, PLACES):
+            fails.append("%s sees %r with %d players" % (p.names[n], row.get("players"), n))
+        if n == p.players - 1:
+            taken = [call(p.stub, "joins/create", roomId=room, player="Other%d" % i, version=p.stub.rooms[room]["version"],
+                          modHash=p.stub.rooms[room]["modHash"])[1]["joinToken"] for i in range(PLACES - n)]
+            p.by_address(gc, p.names[n])
+            outcome, _, dialog = watch(gc)
+            if outcome != "dialog" or "The game is full." not in str(dialog[1]):
+                fails.append("one player too many: %s %s" % (outcome, dialog))
+            p.to_menu(gc)
+            for token in taken:
+                call(p.stub, "joins/close", joinToken=token)
+        p.join(n)
+        fails += said("local network", settles(lambda: on_lan(room), "%d/%d" % (n + 1, PLACES)))
+    return fails + ([] if in_list(p.stub, room) is None else ["the service lists a private room"]) + connected(p, range(1, p.players))
 
 
 def main():
@@ -277,7 +313,7 @@ def main():
     only = sys.argv[1:]
     try:
         with RoomParty("rooms4", stub, players=GAMES) as p:
-            for row in (row_open, row_address, row_one_room, row_same_name, row_leave, row_start, row_battle, row_save):
+            for row in (row_open, row_address, row_one_room, row_same_name, row_leave, row_start, row_battle, row_save, row_lan):
                 name, t0 = row.__name__[4:], time.time()
                 if only and name not in only:
                     continue
