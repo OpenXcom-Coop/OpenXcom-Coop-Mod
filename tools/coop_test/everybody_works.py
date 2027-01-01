@@ -343,11 +343,17 @@ class Player:
         craft = [x for x in base["crafts"] if x["status"] in ("STR_READY", "STR_OUT")]
         if not craft:
             return
+        down = [u for u in world["ufos"] if u["status"] != 0]       # landed or crashed
+        troops = [x for x in craft if "INTERCEPTOR" not in x["type"]]
+        if c < 0.5 and troops and (down or world["missionSites"]):
+            craft = troops      # the craft that can land go where there is something to land at
         x = craft[int(a * len(craft))]
         order = {"cmd": "craft_order", "order": "target", "craft_id": x["id"], "craft_type": x["type"]}
-        if c < 0.6 and world["ufos"]:
+        if c < 0.2 and troops and down:
+            order["ufo_id"] = down[int(b * len(down))]["id"]
+        elif 0.5 <= c < 0.8 and world["ufos"]:
             order["ufo_id"] = world["ufos"][int(b * len(world["ufos"]))]["id"]
-        elif c < 0.85 and world["missionSites"]:
+        elif c < 0.5 and troops and world["missionSites"]:
             order["site_id"] = world["missionSites"][int(b * len(world["missionSites"]))]["id"]
         else:
             order.update(lon=base["lon"] + b * 0.5, lat=base["lat"] + (c - 0.5) * 0.5)

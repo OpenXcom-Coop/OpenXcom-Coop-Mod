@@ -56,7 +56,7 @@ NOT_MIRRORED = re.compile(
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
     r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
-    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown|buy$)"
+    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown|dogfight_action|buy$)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
@@ -65,12 +65,12 @@ AS_THE_CLIENT = ("spawn_craft",)
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
 SEAT_FIELDS = frozenset((
-    "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
+    "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coop_side", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
 SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
-LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
+LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "table", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
@@ -78,6 +78,7 @@ PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected", "shownSeats"))
 ENDS = ("DebriefingState", "SlideshowState", "CutsceneState", "StatisticsState")     # after the last battle
 BASE_PLACES = ("base", "baseId", "toBaseId")
 BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
+SPEED_AGAIN_S = 1.0         # the game puts the clock back to 5 seconds after many events, without a window
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
 DEFAULT_SEAT_1 = ("get_coop", "lobby_state", "newbattle_seat_soldier")      # these commands mean the client when they name no seat
 
@@ -97,7 +98,8 @@ def renamed(value, field=None):
                     for k, v in value.items()}
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
-        if field in LISTS_BY_SEAT and len(value) == 4:
+        # "ready" is a list of seats in some answers and has one truth value for each seat in others, as "counted" has
+        if len(value) == 4 and (field in LISTS_BY_SEAT or field in ("counted", "ready") and all(isinstance(v, bool) for v in value)):
             return [value[SWAP.get(seat, seat)] for seat in range(4)]
         return [renamed(v, "seat" if field in SEAT_LISTS else None) for v in value]
     if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
@@ -220,6 +222,8 @@ class Autopilot:
                         gc.sock = None
 
     def _did(self, gc, what):
+        if self.done and self.done[-1][1:] == (gc.name, what):
+            return          # a window that the game keeps open for now
         self.done.append((round(time.monotonic() - self._t0, 1), gc.name, what))
 
     def step(self, i, gc):
@@ -232,10 +236,11 @@ class Autopilot:
         if top in ("", "MainMenuState", "StartState", "ServerList", "NewBattleState", "HostMenu"):
             return None
         if top == "GeoscapeState":
-            if not self._speed_set.get(gc.name):
+            last = self._speed_set.get(gc.name)
+            if last is None or time.monotonic() - last > SPEED_AGAIN_S:
                 gc._cmd({"cmd": "geo_set_speed", "idx": FASTEST})
-                self._speed_set[gc.name] = True
-                what = "speed"
+                self._speed_set[gc.name] = time.monotonic()
+                what = None if last else "speed"
         elif top == "Profile":
             gc._cmd({"cmd": "profile_ok", "top": True})
             what = "join window closed"
@@ -260,15 +265,19 @@ class Autopilot:
         elif top == "VoteMenu":
             v = gc._cmd({"cmd": "vote_state"})
             votes = v.get("votes") or []
+            voters = v.get("voters") or range(len(votes))       # the others are not asked and never answer
+            waiting = [seat for seat in voters if votes[seat:][:1] == [-1]]
             # last, when the players who decide have answered
-            if v.get("active") and votes[v.get("localSeat", 0):][:1] == [-1] and votes.count(-1) <= max(1, len(self.games)):
+            if v.get("active") and v.get("localSeat") in waiting and len(waiting) <= max(1, len(self.games)):
                 gc._cmd({"cmd": "vote_cast", "id": v["id"], "yes": True})
                 what = "YES to " + str(v.get("action"))
+            elif (v.get("finished") or v.get("menuFinished")) and gc._cmd({"cmd": "vote_close"}).get("ok"):
+                what = "the result of a vote closed"
         elif top == "ConfirmLandingState":
             # its answer: one YES of the others lands the craft all the same, and it goes home when all have said NO
             if gc._cmd({"cmd": "decline_landing"}).get("ok"):
                 what = "NO to a landing"
-        elif top in ENDS and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
+        elif top in ENDS and self.stays and not self._in_campaign(gc):
             return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})
@@ -288,6 +297,10 @@ class Autopilot:
         if what:
             self._did(gc, what)
         return what
+
+    def _in_campaign(self, gc):
+        coop = gc._cmd({"cmd": "get_coop"})         # a battle that was loaded from a campaign has only the second one
+        return bool(coop.get("coopCampaign") or coop.get("campaignReplica"))
 
     def _place_base(self, i, gc):
         for lon, lat in self.places[i:] + self.places[:i]:
@@ -339,11 +352,23 @@ class SilentPlayers:
         name = obj.get("cmd")
         if self.waiting and name in START_COMMANDS and gc is self._host_of(self.waiting[1]):
             self._come_in()
+        if name == "newbattle_ok" and WAY == 2 and self.joined and gc is self.host:
+            self._crew_for_the_client()
+
+    def _crew_for_the_client(self):
+        """The host plays the aliens: the soldiers that nobody has chosen go to the first X-COM player. That is the client
+        of a test for two players, and here it would be a silent one."""
+        if self.host._cmd({"cmd": "battle_state"}).get("coopGamemode") == 3:
+            for index in range(26):
+                if not self.host._cmd({"cmd": "newbattle_seat_soldier", "seat": CLIENT_SEAT, "index": index}).get("ok"):
+                    break
 
     def before_join(self, gc, obj):
         """The test's client is about to join. obj is its command with the real port."""
         if self.busy or gc in self.pilot.games:
             return
+        if self._host_of(obj) is None:
+            return          # nobody hosts there, the test wants the join to fail
         if self._comes_back(obj):
             self.client = gc
             return
