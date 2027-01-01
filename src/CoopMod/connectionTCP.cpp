@@ -38421,6 +38421,13 @@ static const char* coopLeavingForMainMenu(Game* game)
 	return nullptr;
 }
 
+// Nothing is left to do together: a custom battle is over (or has not begun), a campaign has its end, or this machine is on
+// its way to the main menu. Everybody reads the last pages and leaves alone, and nobody waits for a player who is gone.
+static bool coopPlayedToTheEnd(Game* game)
+{
+	return (connectionTCP::session.lobbyMode == 0 && !coopBattleLive(game)) || connectionTCP::campaignEnded() || coopLeavingForMainMenu(game);
+}
+
 // this client's display-only CAMPAIGN DebriefingState on the stack, or null.
 static DebriefingState* coopCampaignDisplayDebrief(Game* game)
 {
@@ -39377,9 +39384,9 @@ void connectionTCP::updateCoopTask()
 	// counts as running until the host has closed it.
 	{
 		const bool mapOnTop = !_game->getStates().empty() && dynamic_cast<BattlescapeState*>(_game->getStates().back());
-		CoopAbsence::pump(_game, g_battleFrozen.load()
+		CoopAbsence::pump(_game, !coopPlayedToTheEnd(_game) && (g_battleFrozen.load()
 			|| (coopQuiescentNow && CoopPump::queueDepth() == 0 && g_coopClientOpenActor.empty()
-				&& !(mapOnTop && CoopGhost::queueDepth() > 0)));
+				&& !(mapOnTop && CoopGhost::queueDepth() > 0))));
 	}
 
 	// The partner is back already: nothing is left to wait for (the window could not be closed any more).
@@ -46245,7 +46252,7 @@ void connectionTCP::oneClientLeft(int seat, unsigned line)
 	SharedEcon::onPeerLeft(seat);
 	_factionFinaleReadySeats.erase(seat);
 	session.onOneClientLeft(seat);
-	if (!session.lobbyClosed || (session.lobbyMode == 0 && !coopBattleLive(_game)) || coopLeavingForMainMenu(_game))
+	if (!session.lobbyClosed || coopPlayedToTheEnd(_game))
 		return;
 	// A battle that has not begun is kept too: the others load it, and the one who is missing gets it on coming back.
 	const CoopBattlePhase phase = coopBattleAuthority().phase.load();
