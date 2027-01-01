@@ -62,6 +62,9 @@ MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
 # silent players, who have the same copy of the world as the client.
 AS_THE_CLIENT = ("spawn_craft",)
+# A unit that is put somewhere else on the host sends what it sees from there, with the state of the battle. The silent
+# players get the command before the host does: after the two machines of the test it can be too late.
+BEFORE_THE_HOST = ("battle_teleport_unit", "battle_teleport_all")
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
 SEAT_FIELDS = frozenset((
@@ -362,6 +365,8 @@ class SilentPlayers:
             self._come_in()
         if name == "newbattle_ok" and WAY == 2 and self.joined and gc is self.host:
             self._crew_for_the_client()
+        if name in BEFORE_THE_HOST and self.joined and not self.waiting and gc is self.host:
+            self._pass_on(obj)
 
     def _crew_for_the_client(self):
         """The host plays the aliens: the soldiers that nobody has chosen go to the first X-COM player. That is the client
@@ -426,7 +431,7 @@ class SilentPlayers:
     def _mirror(self, gc, obj):
         name = str(obj.get("cmd"))
         pair = (self.host, self.client)
-        if gc not in pair or NOT_MIRRORED.search(name):
+        if gc not in pair or name in BEFORE_THE_HOST or NOT_MIRRORED.search(name):
             return
         text, now = json.dumps(obj, sort_keys=True), time.monotonic()
         other = pair[1] if gc is pair[0] else pair[0]
@@ -436,6 +441,10 @@ class SilentPlayers:
         elif now - self.given.pop((other.name, text), -MIRROR_S) >= MIRROR_S:
             self.given[gc.name, text] = now
             return
+        self._pass_on(obj)
+
+    def _pass_on(self, obj):
+        name, text = str(obj.get("cmd")), json.dumps(obj, sort_keys=True)
         for m in self.pilot.games:
             if m.sock is None:
                 continue
