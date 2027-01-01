@@ -2128,7 +2128,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		while (popped < 16 && _game->getStates().size() > 1
 			&& !dynamic_cast<GeoscapeState*>(_game->getStates().back())
 			&& !testServerRestreamOwned(_game->getStates().back()) // stop at a world load or its hold
-			&& !(coopBattleAuthority().phase.load() != CoopBattlePhase::Idle && findState<BattlescapeState>(_game))) // and at a battle
+			&& !(coopBattleAuthority().phase.load() != CoopBattlePhase::Idle
+				&& (findState<BattlescapeState>(_game) || findState<BriefingState>(_game)))) // and at a battle or its briefing
 		{
 			_game->popState();
 			++popped;
@@ -20064,7 +20065,6 @@ std::string TestServer::execute(const std::string& line)
 			resp["rxBufferBytes"] = (Json::UInt64)CoopStreams::receivedBytes(); // coop: TEST INTROSPECTION, a pure read
 			// Post-battle / mission-lifecycle introspection.
 			resp["coopMissionEnd"] = coop->coopMissionEnd;
-			resp["readyCoopBattle"] = coop->ready_coop_battle;
 			resp["isLoadProgress"] = coop->_isLoadProgress;
 			resp["shared"] = coop->isSharedCampaign();
 			resp["gamemode"] = connectionTCP::getCoopGamemode();
@@ -20345,7 +20345,8 @@ std::string TestServer::execute(const std::string& line)
 		}
 		else if (cmd == "newbattle_coop")
 		{
-			NewBattleState* nb = findState<NewBattleState>(_game);
+			// "top": only as a player can press it, with no other window over the screen
+			NewBattleState* nb = req.get("top", false).asBool() ? topState<NewBattleState>(_game) : findState<NewBattleState>(_game);
 			if (!nb)
 			{
 				resp["error"] = "no NewBattleState in state stack";

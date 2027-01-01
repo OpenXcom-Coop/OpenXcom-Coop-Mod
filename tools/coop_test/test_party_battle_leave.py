@@ -6,6 +6,7 @@
   equip_repair  the same while player 3's copy of the battle is repaired
   own_turn      turns one after the other: it is player 2's turn when player 2 leaves. Nobody else gets the turn. After the
                 return it is still player 2's, who walks and ends it. Then player 3
+                In both parts everybody has seen the same tiles after the return
   others_turn   it is player 2's turn when player 3 leaves. After the return it is still player 2's, the round goes on with
                 player 3
 
@@ -132,6 +133,23 @@ def equip_repair(p, c):
     turn_one(p, c, "equip_repair")
 
 
+def same_map(p, c):
+    """Everybody has the same tiles as seen, those in the air too, which are in no copy of the battle as long as they are
+    empty. Smoke in one of them leaves the copies equal."""
+    seen = [gc.ok({"cmd": "reveal_state", "bits": True}) for gc in p.all]
+    c.want("seen tiles in the air", len({s["discoveredVoid"] for s in seen}), 1)
+    c.want("the same tiles are seen on all machines", [s["playerBits"] == seen[0]["playerBits"] for s in seen], [True] * len(seen))
+    m, bits = p.host.cmd({"cmd": "find_doors"}), seen[0]["playerBits"][1::2]
+    wide, long = m["mapSizeX"], m["mapSizeY"]
+    for i in range(wide * long, len(bits)):
+        tile = {"x": i % wide, "y": i // wide % long, "z": i // (wide * long)}
+        if bits[i] != "0" and all(v["mapDataID"] < 0 for v in p.host.cmd(dict(tile, cmd="tile_info"))["parts"].values()):
+            PB.on_all(p, dict(tile, cmd="battle_set_tile", smoke=5))
+            p.assert_battles_equal("smoke in the air at %s" % list(tile.values()))
+            return
+    raise AssertionError("no seen tile in the air")
+
+
 def in_turn(p, c, gone):
     """It is player 2's turn and `gone` leaves."""
     PB.begin(p, {1: 2, 2: 2})
@@ -144,6 +162,7 @@ def in_turn(p, c, gone):
     p.wait_battle_idle()
     c.want("whose turn it is after the return", [turns.holder(gc) for gc in p.all], [1, 1, 1])
     p.assert_battles_equal("after the return")
+    c.step("the same map is seen", same_map, p, c)
     c.step("only player 2 walks", turns.only_one_walks, p, c, 1)
     PB.press_end_turn(p.seat(1))
     turns.wait_holder(p, c, 2)

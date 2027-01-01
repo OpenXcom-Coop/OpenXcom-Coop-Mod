@@ -18,6 +18,7 @@ After each of these all worlds, or all copies of the battle, are equal, nobody h
 every window is closed and the clock runs for everybody.
 
 Kinds of campaign: shared, separate, pvp (the seed chooses who plays the aliens, or --sides XAXA).
+The players are connected by --line tcp, udp, direct or relay, --bad and --cuts N make it a bad line (evening_line.py).
 The log evening.txt next to the host's log says what every player did, and when.
 
 Run:  python tools/coop_test/everybody_evening.py --mode shared [--minutes 25] [--months 3] [--seed N]
@@ -35,6 +36,7 @@ import traceback
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import evening_line  # noqa: E402
 import everybody_fights as fights  # noqa: E402
 import everybody_plays as plays  # noqa: E402
 import everybody_works as works  # noqa: E402
@@ -192,7 +194,7 @@ class Fight(fights.Battle):
 
     def __init__(self, evening, number):
         self.evening = evening
-        args = types.SimpleNamespace(seed="%s/battle %d" % (evening.seed, number), presses=evening.args.presses, mode="battle")
+        args = types.SimpleNamespace(seed="%s/battle %d" % (evening.seed, number), presses=evening.args.presses, mode="battle", away=0)
         sides = "".join("A" if evening.p.teams.get(n) == ALIEN else "X" for n in range(evening.p.players))
         super().__init__(evening.p, args, evening.write, sides)
         self.choice = random.Random(args.seed)
@@ -341,6 +343,7 @@ class Evening(works.Run):
 
     def check(self, tag):
         self.p.assert_no_desync(tag)
+        evening_line.chat(self.p)
         new = crash_files() - self.crashes
         assert not new, "crash files: %s" % sorted(new)
 
@@ -400,14 +403,21 @@ class Evening(works.Run):
     # ---- the last battles -------------------------------------------------------------------------------------------
 
     def final(self):
-        """A Skyranger with a crew of everybody flies to Mars. Returns False when there is none."""
+        """A Skyranger with a crew of everybody flies to Mars. Returns False when no base has a soldier."""
         p, choice = self.p, random.Random("%s/final" % self.seed)
         p.slow_clock()
         people = {b["name"]: [s for s in b["soldiers"] if not s["dead"]] for b in p.host.ok({"cmd": "get_soldiers"})["bases"]}
-        craft = [(len(people.get(b["name"]) or []), c["id"], b) for b in p.host.ok({"cmd": "geo_state"})["bases"]
-                 for c in b["crafts"] if c["type"] == "STR_SKYRANGER" and people.get(b["name"])]
-        if not craft:
+        bases = [b for b in p.host.ok({"cmd": "geo_state"})["bases"] if people.get(b["name"])]
+        if not bases:
             return False
+        craft = [(len(people[b["name"]]), c["id"], b) for b in bases for c in b["crafts"] if c["type"] == "STR_SKYRANGER"]
+        if not craft:       # all were lost: a new one at the base with most soldiers, on every machine
+            base = max(bases, key=lambda b: len(people[b["name"]]))
+            new = {gc.ok({"cmd": "spawn_craft", "type": "STR_SKYRANGER", "base": base["name"]})["craft_id"] for gc in reversed(p.all)}
+            if len(new) != 1:
+                raise AssertionError("the new Skyranger has different numbers: %s" % new)
+            self.write("a new Skyranger at %s" % base["name"])
+            craft = [(0, new.pop(), base)]
         _, number, base = max(craft, key=lambda x: x[:2])
         ref = {"craft_id": number, "craft_type": "STR_SKYRANGER"}
         for gc in reversed(p.all):      # it may be away, damaged or without fuel
@@ -418,10 +428,17 @@ class Evening(works.Run):
             own.setdefault(s["owner"], []).append(s)
         for place in range(SEATS_ON_BOARD):
             crew += [mine[place]["id"] for mine in own.values() if place < len(mine)]
-        for s in people[base["name"]]:
-            p.seat(s["owner"]).cmd(dict(ref, cmd="craft_assign", base=base["name"], soldier_id=s["id"],
-                                        on=s["id"] in crew[:SEATS_ON_BOARD]))
-        time.sleep(1)
+        crew = crew[:SEATS_ON_BOARD]
+        for on in (False, True):        # first those who stay at home, they make room
+            for s in people[base["name"]]:
+                if (s["id"] in crew) == on:
+                    p.seat(s["owner"]).cmd(dict(ref, cmd="craft_assign", base=base["name"], soldier_id=s["id"], on=on))
+            time.sleep(1)
+        for n, gc in enumerate(p.all):
+            while session.top_state(gc) == "CoopState":     # no room for everybody: a tank is on board
+                self.write("seat %d: %s" % (n, gc.cmd({"cmd": "coop_dialog_info"}).get("title")))
+                session.press_back_when_shown(gc, "the refused order", codes=(556,), timeout=10)
+                time.sleep(0.2)
         asker = choice.choice(sorted(own))
         self.write("=== seat %d sends the Skyranger of %s to Mars" % (asker, base["name"]))
         p.seat(asker).ok(dict(ref, cmd="open_select_destination"))
@@ -440,7 +457,9 @@ class Evening(works.Run):
     def to_the_menu(self, gc):
         """From the last pictures of the campaign."""
         top = session.top_state(gc)
-        if top == "StatisticsState" or top == fights.PAGE:
+        if top == "StatisticsState":
+            gc.cmd({"cmd": "click_widget", "match": "OK"})
+        elif top == fights.PAGE:
             gc.cmd({"cmd": "dismiss_popup"})
         elif top != "MainMenuState":
             gc.cmd({"cmd": "inject_input", "kind": "key", "key": plays.ESCAPE})
@@ -453,11 +472,11 @@ def crash_files():
 
 def play(args, write):
     sides = args.sides or "XXXX"
-    with Table("evening", players=GAMES, transport="tcp", options={
+    with evening_line.table(Table, "evening", args.line, args.bad, args.cuts, players=GAMES, options={
             "battleAutoEnd": False, "CoopTurnMode": random.Random(args.seed).choice(("parallel", "traditional"))}) as p:
         write.out = open(os.path.join(p.dir(0), "evening.txt"), "w", encoding="utf-8")
         p.host.cmd({"cmd": "set_seed", "seed": args.seed})
-        run, number = None, 0
+        run, number, months = None, 0, 0
         try:
             lobby(p, "shared" if args.mode == "shared" else "separate", sides, args.seed, args.actions, write)
             print("START, sides %s, %.0f s" % (sides, time.monotonic() - write.began), flush=True)
@@ -466,12 +485,12 @@ def play(args, write):
                 number += 1
                 write("--- round %d" % number)
                 run.round(number, args.orders)
-                now = run.time(p.host)
+                now, months = run.time(p.host), run.months()
                 print("round %d: equal, %d-%02d-%02d, %.0f s" % (number, now["year"], now["month"], now["day"],
                                                                time.monotonic() - write.began), flush=True)
             p.finish()
             if args.final and not run.final():
-                print("no final mission: no Skyranger is at a base with soldiers", flush=True)
+                print("no final mission: no base has a soldier", flush=True)
         except Exception as e:  # noqa: BLE001
             write(traceback.format_exc())
             if run:
@@ -485,7 +504,7 @@ def play(args, write):
             if run:
                 run.told()
                 print("%d rounds, %d months, battles %s, away %d times, %d nights, %d attacks on a base" % (
-                    number, run.months() if p.has_seat(0) and p.host.sock else -1, run.titles, run.aways, run.nights,
+                    number, months, run.titles, run.aways, run.nights,
                     run.attacks), flush=True)
     print("PASS the evening, %s, seed %d" % (args.mode, args.seed), flush=True)
     return True
@@ -515,13 +534,17 @@ def main():
     parser.add_argument("--turns", type=int, default=6, help="of a battle at most, then the aliens fall")
     parser.add_argument("--presses", type=int, default=12, help="of each player in half a turn of a battle")
     parser.add_argument("--no-final", dest="final", action="store_false", help="without the final mission")
+    parser.add_argument("--line", choices=evening_line.LINES, default="tcp", help="direct and relay: a public room")
+    parser.add_argument("--bad", action="store_true", help="a line with delay that loses packets")
+    parser.add_argument("--cuts", type=float, default=0, help="seconds, one guest again and again")
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
     args.seed = args.seed or random.SystemRandom().randrange(1, 1000000)
     if args.mode == "pvp" and not args.sides:
         args.sides = random.Random(args.seed).choice(("XAXA", "XXAA", "AXXA", "AXXX", "XAAA", "XXXA"))
-    print("SEED %d: python tools/coop_test/everybody_evening.py --mode %s%s --minutes %g --months %d --seed %d" % (
-        args.seed, args.mode, " --sides " + args.sides if args.sides else "", args.minutes, args.months, args.seed), flush=True)
+    print("SEED %d: python tools/coop_test/everybody_evening.py --mode %s%s --line %s%s --minutes %g --months %d --seed %d" % (
+        args.seed, args.mode, " --sides " + args.sides if args.sides else "", args.line,
+        (" --bad" if args.bad else "") + (" --cuts %g" % args.cuts if args.cuts else ""), args.minutes, args.months, args.seed), flush=True)
     return 0 if play(args, Log()) else 1
 
 

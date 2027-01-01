@@ -47,6 +47,8 @@ namespace CoopLines
 
 /// A connection counts as lost when nothing has come from the other side, or nothing could be sent to it, for so long.
 constexpr unsigned SILENCE_MS = 15000;
+/// It counts as lost after this time already when somebody joins under its player's name. Something comes every second, over a relay every four.
+constexpr unsigned REPLACED_MS = 6000;
 
 /// Why a connection has ended. The numbers are those of onConnect.
 enum End { END_LOST = -2, END_DROPPED = -3 };
@@ -80,6 +82,10 @@ bool isTrusted(unsigned line);
 bool mustEnd(unsigned line);
 /// The time that a message takes to the other side and back.
 void setPing(unsigned line, unsigned ms);
+/// How long nothing has come from the other side.
+void setSilence(unsigned line, unsigned ms);
+/// Whether the connection ends because its player is lost: lose(), not drop().
+bool isLost(unsigned line);
 /// Whether one more connection without a seat may stay.
 bool hasRoom();
 
@@ -89,14 +95,20 @@ bool hasRoom();
 bool hasPassword(unsigned line);
 /// Whether the connection with this greeting is still there and has no answer.
 bool waitsForAnswer(unsigned line);
+/// How long the greeting of this connection waits for its answer, in milliseconds.
+unsigned greetingAge(unsigned line);
 /// Answers a greeting. The connection stays without a seat.
 void refuse(unsigned line, std::string&& answer);
 /// Gives the connection its seat. What the running battle has sent since the last player left goes to it first. False when it has ended.
 bool admit(unsigned line, int seat);
 /// Ends the connection, because a message from it cannot be handled.
 void drop(unsigned line);
+/// Ends the connection of a player who is not there any more. False when it ends already.
+bool lose(unsigned line);
 /// The connection of a player, 0 when that player has none.
 unsigned ofSeat(int seat);
+/// How long nothing has come from that player, in milliseconds. 0 when that player has no connection.
+unsigned silence(int seat);
 /// The next message for the game.
 bool nextReceived(CoopReceived& received);
 /// The players whose goodbye waits for the game thread.

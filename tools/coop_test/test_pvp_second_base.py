@@ -138,6 +138,7 @@ class Leg:
         """A fresh client process rejoins the running campaign; the host presses RESUME."""
         self.crash_client()
         c = self.new_client("rejoin")
+        session.keep_waiting(self.host)
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
         session.wait_everybody_back(self.host, c, f"{self.tag}: rejoined client loaded its world")
         session.press_back_when_shown(self.host, f"{self.tag} host RESUME", codes=(60, 62))

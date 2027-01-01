@@ -146,8 +146,9 @@ bool emitPendingBaseline();
 /// attachOtherSides().
 void emitPendingOtherSides();
 
-/// HOST: arm emitPendingBaseline(). Called once, when the host's battle reaches
-/// phase Active.
+/// HOST: arm emitPendingBaseline(). Called when the host's battle reaches phase Active, and when one player gets a
+/// fresh copy while the others play on. What no copy carries is sent again: all that the aliens have seen, and the
+/// empty tiles that the players have seen.
 void armHostileBaseline();
 
 /// CLIENT: apply @a env's `reveal` field to @a battle, if present, then each entry of its `revealOther`.

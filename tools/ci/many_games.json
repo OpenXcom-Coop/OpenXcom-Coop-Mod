@@ -8,6 +8,7 @@
     "tools/coop_test/run_parallel.py, checked by tools/ci/lint_many_games.py."
   ],
   "run": [
+    "test_back_at_once",
     "test_battle_save_many_players",
     "test_chat_many_players",
     "test_crew_many_players",
@@ -46,6 +47,7 @@
     "test_party_leave_votes",
     "test_party_lines",
     "test_party_long_names",
+    "test_party_random_leaves",
     "test_party_repair_leave",
     "test_party_rooms",
     "test_party_rooms_bad_line",

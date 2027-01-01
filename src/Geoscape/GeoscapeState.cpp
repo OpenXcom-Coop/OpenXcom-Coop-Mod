@@ -1079,19 +1079,6 @@ void GeoscapeState::init()
 
 	}
 
-	// IF A CLIENT PLAYER IS INSIDE ANOTHER PLAYER'S BASE EVEN THOUGH A COOP MISSION SHOULD START (SPECIAL CASE)
-	if (_game->getCoopMod()->getCoopStatic() == true && _game->getCoopMod()->getHost() == false && _game->getCoopMod()->ready_coop_battle == true)
-	{
-
-		CoopState *coopWindow = new CoopState(4);
-		_game->pushState(coopWindow);
-
-		_game->getCoopMod()->sendMissionFile();
-
-		_game->getCoopMod()->ready_coop_battle = false;
-
-	}
-
 	// coop: complete queued in-battle soldier transfers before the cleanup
 	// below deletes other-player soldiers (the queue still references them).
 	if (_game->getCoopMod()->coopMissionEnd == true)
@@ -2270,6 +2257,17 @@ std::vector<CoopClockRule::Player> GeoscapeState::coopClockPlayers() const
 }
 
 /**
+ * HOST: a craft's window went to its owner on another machine. As with a window of the host's own, the running step
+ * of the clock ends here, and no other step follows before the owner has the window (co-op).
+ */
+void GeoscapeState::craftWindowSent()
+{
+	_pause = true;
+	_craftWindowWait = true;
+	_craftWindowAt = SDL_GetTicks();
+}
+
+/**
  * Advances the game timer according to
  * the timer speed set, and calls the respective
  * triggers. The timer always advances in "5 secs"
@@ -2338,6 +2336,17 @@ void GeoscapeState::timeAdvance()
 		// screens stop it by themselves: its geoscape does not think under them. For the others the host goes by their
 		// messages.
 		timeSpan = CoopClockRule::step(getTimeSpeedIndex(), coopClockPlayers());
+
+		// The window of a craft is on its way to the owner: the clock waits until it is open there.
+		if (timeSpan == 0)
+			_craftWindowWait = false;
+		else if (_craftWindowWait)
+		{
+			if (SDL_GetTicks() - _craftWindowAt < CRAFT_WINDOW_WAIT_MS)
+				timeSpan = 0;
+			else
+				_craftWindowWait = false;
+		}
 
 		// coop: a client whose own world walks the host's ticks (no campaign client) runs the ticks the HOST stepped - each once,
 		// in order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.
@@ -2768,7 +2777,14 @@ void GeoscapeState::time5Seconds()
 							w->setLatitude(u->getLatitude());
 							w->setId(u->getId());
 							xcraft->setDestination(0);
-							popup(new GeoscapeCraftState(xcraft, _globe, w, false));
+							if (SeparateEcon::ownsCraft(_game, xcraft))
+								popup(new GeoscapeCraftState(xcraft, _globe, w, false));
+							else // coop: Separate asks the craft's owner, on the owner's machine
+							{
+								SharedEcon::hostAskLostUfoCraft(_game, xcraft, w);
+								delete w;
+								craftWindowSent();
+							}
 						}
 					}
 					if (u->getStatus() == Ufo::LANDED && xcraft->isInDogfight())
@@ -2970,7 +2986,11 @@ void GeoscapeState::time5Seconds()
 					// marker (Bug: the "reached destination" alert and marker cleanup never
 					// reached the clients). Redirect rides the existing craft_order lane.
 					if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _game->getCoopMod()->getServerOwner())
+					{
 						SharedEcon::hostPatrolPrompt(_game, xcraft);
+						if (!xcraft->getIsAutoPatrolling() && !SeparateEcon::ownsCraft(_game, xcraft))
+							craftWindowSent();
+					}
 					xcraft->setDestination(0);
 				}
 				else if (m != 0)
@@ -3156,6 +3176,8 @@ void GeoscapeState::time10Minutes()
 						// below reaches a client owner); Shared shows it on every machine.
 						if (SeparateEcon::ownsCraft(_game, xcraft))
 							popup(new LowFuelState(xcraft, this));
+						else
+							craftWindowSent(); // coop
 						SharedEcon::hostAlert(_game, "LowFuelState", "", nullptr, xcraft->getId(), {}, {}, false,
 							Json::Value(), Json::Value(), xcraft->getRules()->getType()); // coop: id + type name the craft
 					}
@@ -6945,9 +6967,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				// divergent second battle) - it receives the host's offer via
 				// CoopHandshake::onOffer and lands straight in BattlescapeState. The
 				// attacked base already holds BOTH players' garrison soldiers, so the
-				// host generates the full battle with no soldier-transfer step. The
-				// legacy changeHost/craftSoldiers wire messages are quarantined, so no
-				// CoopState(77) two-machine assembly runs.
+				// host generates the full battle with no soldier-transfer step.
 				if (connectionTCP::getServerOwner() == true)
 				{
 					_game->getCoopMod()->setHost(true);
@@ -7020,25 +7040,32 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 		destroyed->removeBase();
 		delete destroyed;
 		const RuleInterface* itf = _game->getMod()->getInterface("geoscape");
-		SavedGame* save = _game->getSavedGame();
-		const bool alienHere = save->pvpOneWorldAlienHere();
+		const bool alienHere = _game->getSavedGame()->pvpOneWorldAlienHere();
 		popup(new ErrorMessageState(
 			tr(SharedEcon::baseDestroyedText(_game, missiles)).arg(baseName),
 			_palette, itf->getElement("genericWindow")->color, "BACK01.SCR",
 			itf->getElement("palette")->color), alienHere);
-		if (alienHere && save->getBases()->empty())
-		{
-			// The loss check in time5Seconds() runs on the clock, and the clock stands while the X-COM player still has a
-			// window open. This player's ending depends on its own window only, so it is queued behind it here.
-			save->setEnding(END_LOSE);
-			_coopLossCutscenePushed = true;
-			if (save->isIronman())
-				popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
-			popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
-		}
+		showLastBaseLost();
 		return;
 	}
 	popup(new BaseDestroyedState(base, ufo, missiles, false));
+}
+
+/**
+ * PvP on one world, on the host, after a base was removed: the ending when it was X-COM's last one. The loss check in
+ * time5Seconds() runs on the clock, and the clock stands while another player still has a window open. This player's
+ * ending depends on its own window only, so it is queued behind it here.
+ */
+void GeoscapeState::showLastBaseLost()
+{
+	SavedGame* save = _game->getSavedGame();
+	if (!_game->getCoopMod()->getServerOwner() || !CoopSide::pvpOneWorld(save) || !save->getBases()->empty() || _coopLossCutscenePushed)
+		return;
+	save->setEnding(END_LOSE);
+	_coopLossCutscenePushed = true;
+	if (save->isIronman())
+		popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
+	popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
 }
 
 /**

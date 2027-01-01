@@ -30,7 +30,8 @@ precondition was never reached FAILs its cells "blocked: <why>"):
              both worlds), lost_alien_told (the client shows the destroyed-base message; since the attack it pushed
              exactly one ErrorMessageState and no BaseDestroyedState, counted after its OK and after a repair stream of
              the world has landed), lost_xcom_window (the host pushed one BaseDestroyedState and no ErrorMessageState),
-             lost_no_alert (no "under attack!" alert, a CraftErrorState, on either machine).
+             lost_no_alert (no "under attack!" alert, a CraftErrorState, on either machine), lost_second_ufo (a second
+             UFO that was still on its way to the base flies on, and the host's clock goes on with it).
   dismantled the host builds SpareBase and dismantles its access lift (the order its dismantle window sends):
              dismantled_world (SpareBase gone from both worlds), dismantled_quiet (the client pushed no window at all
              in the time the lost row's window took plus 2 s).
@@ -125,7 +126,7 @@ CELLS = ["start_side", "start_replica", "start_checksum", "start_funds", "start_
 CMDS = ["buy", "sell", "transfer", "fac_build", "res_start", "man_start", "craft_pilots", "land_reply", "base_rename"]
 CELLS += [f"cmd_{c}" for c in CMDS] + ["commands_common",
           "found_before", "found_snapshot", "found_common",
-          "lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_common",
+          "lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_second_ufo", "lost_common",
           "dismantled_world", "dismantled_quiet", "dismantled_common",
           "rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common",
           "globe_clock", "globe_ufo", "globe_ufo_moves", "globe_site", "globe_alien_base", "globe_xcom_base",
@@ -137,7 +138,7 @@ ROW_CELLS = {
     "month": ["month_checksum", "month_graph_balance", "month_common"],
     "commands": [f"cmd_{c}" for c in CMDS] + ["commands_common"],
     "found": ["found_before", "found_snapshot", "found_common"],
-    "lost": ["lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_common"],
+    "lost": ["lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_second_ufo", "lost_common"],
     "dismantled": ["dismantled_world", "dismantled_quiet", "dismantled_common"],
     "rejoin": ["rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common"],
     "globe": ["globe_clock", "globe_ufo", "globe_ufo_moves", "globe_site", "globe_alien_base", "globe_xcom_base",
@@ -669,15 +670,7 @@ class Run:
                      else [], f"{BASE} not found on either machine")
         # The host's Geoscape stands still while a window is open: the assault UFO is moved away before it can land.
         b = base_of(geo_state(h), self.base_id) or {}
-        geo.slow_clock(h, c)
-        click = session.click_widget_ready(h, "INTERCEPT")
-        covered = h.wait_for("the host's interception window", lambda: top(h) == "InterceptState" or None,
-                             timeout=5, interval=0.02) if click.get("ok") else None
-        assault = h.cmd({"cmd": "spawn_base_assault", "base": b.get("name", BASE), "speed": 1})
-        moved = h.cmd({"cmd": "move_ufo", "ufo_id": assault["ufo_id"], "lon": wrap_lon(b.get("lon", 0.0) + ASSAULT_LON_OFF),
-                       "lat": b.get("lat", 0.0)}) if assault.get("ok") else {"skipped": "no assault UFO"}
-        session.click_widget_ready(h, "CANCEL")
-        to_geoscape(h, timeout=10)
+        covered, assault, moved = self.far_attacker(b.get("name", BASE), b.get("lon", 0.0), b.get("lat", 0.0))
         t0 = time.time()
         hf, ev["hostAfter"] = self.bases_found(h)
         cf, last = None, None
@@ -719,6 +712,21 @@ class Run:
             time.sleep(POLL_S)
         return built, f"{name} not in both worlds after {BUILD_S} s ({built})"
 
+    def far_attacker(self, name, lon, lat):
+        """A UFO that is on its way to attack the base @name at @lon, @lat, and far away from it. Returns the host's window
+        and the answers of the two commands."""
+        h = self.host
+        geo.slow_clock(*self.both())
+        click = session.click_widget_ready(h, "INTERCEPT")
+        covered = h.wait_for("the host's interception window", lambda: top(h) == "InterceptState" or None,
+                             timeout=5, interval=0.02) if click.get("ok") else None
+        assault = h.cmd({"cmd": "spawn_base_assault", "base": name, "speed": 1})
+        moved = h.cmd({"cmd": "move_ufo", "ufo_id": assault["ufo_id"], "lon": wrap_lon(lon + ASSAULT_LON_OFF),
+                       "lat": lat}) if assault.get("ok") else {"skipped": "no assault UFO"}
+        session.click_widget_ready(h, "CANCEL")
+        to_geoscape(h, timeout=10)
+        return covered, assault, moved
+
     def gone(self, name, bound, each=None):
         """Wait until neither world lists @name (each() runs in every pass). Returns (the worlds that still do, s)."""
         t0 = time.time()
@@ -747,11 +755,13 @@ class Run:
         geo.slow_clock(h, c)
         ev["built"], why = self.build(EMPTY, EMPTY_LON_OFF)
         if why:
-            block(["lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert"], why)
+            block(["lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_second_ufo"], why)
             evidence("lost", ev)
             self.common("lost", crash0, cursors, client_windows=1)
             return
         marks = {gc.name: geo._log_cursor(gc) for gc in self.both()}
+        # A second UFO is still on its way to the same base when the base goes. It flies on.
+        ev["second"] = self.far_attacker(EMPTY, harness.LAND_LON + EMPTY_LON_OFF, harness.LAND_LAT)
         ev["assault"] = h.cmd({"cmd": "spawn_base_assault", "base": EMPTY})
 
         def step():
@@ -800,6 +810,15 @@ class Run:
                  if shown != ["BaseDestroyedState"] else [], "the X-COM host showed its base-destroyed window once")
         alerts = {n: p.count("CraftErrorState") for n, p in (("host", hp), ("client", cp)) if "CraftErrorState" in p}
         cell_bad("lost_no_alert", [f"CraftErrorState pushed {alerts}"] if alerts else [], "no attack alert on either machine")
+        to_geoscape(h, timeout=10)
+        h.cmd({"cmd": "geo_set_speed", "idx": 1})
+        m0, number = geo.game_minutes(h), (ev["second"][1] or {}).get("ufo_id")
+        h.wait_for("the host's clock goes on", lambda: geo.game_minutes(h) >= m0 + 5 or None, timeout=20, interval=0.1)
+        geo.slow_clock(h, c)
+        ev["secondAfter"] = next((u for u in h.ok({"cmd": "globe_view"})["ufos"] if u["id"] == number), None)
+        flies = (ev["secondAfter"] or {}).get("status") == 0
+        cell_bad("lost_second_ufo", [] if flies else [f"{ev['second']}, later {ev['secondAfter']}"],
+                 "the second UFO on its way to the lost base flies on")
         evidence("lost", ev)
         self.common("lost", crash0, cursors, client_windows=1)
 
@@ -851,6 +870,7 @@ class Run:
             c.connect()
             self.client = c
             cursors["client"] = 0
+            session.keep_waiting(h)
             c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": KEY, "player": CLIENT_NAME})
             session.wait_everybody_back(h, c, "rejoined client has loaded the world")
             session.press_back_when_shown(h, "host RESUME", codes=(60, 62))

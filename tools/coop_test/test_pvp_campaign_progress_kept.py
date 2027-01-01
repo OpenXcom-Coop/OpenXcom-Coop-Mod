@@ -252,6 +252,7 @@ class Row:
         """The client drops; a fresh client process rejoins the running campaign; the host presses RESUME."""
         self.crash_client()
         c = self.new_client("rejoin")
+        session.keep_waiting(self.host)
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": self.port, "player": "ClientPlayer"})
         session.wait_everybody_back(self.host, c, f"{self.name}: rejoined client has loaded the world")
         session.press_back_when_shown(self.host, f"{self.name} host RESUME", codes=(60, 62))

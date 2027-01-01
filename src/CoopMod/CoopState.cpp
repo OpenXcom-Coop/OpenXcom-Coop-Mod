@@ -457,37 +457,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setVisible(true);
 	}
 
-	// Transfer or purchase failed
-	if (state == 551)
-	{
-
-		_txtTitle->setSmall();
-		_txtTitle->setText("The items could not be sent.");
-
-		_btnBack->setText(tr("OK"));
-		_btnBack->setVisible(true);
-	}
-
-	if (state == 552)
-	{
-
-		_txtTitle->setSmall();
-		_txtTitle->setText("Failed to remove items from your base.");
-
-		_btnBack->setText(tr("OK"));
-		_btnBack->setVisible(true);
-	}
-
-	if (state == 553)
-	{
-
-		_txtTitle->setSmall();
-		_txtTitle->setText("Base not found for transferring items.");
-
-		_btnBack->setText(tr("OK"));
-		_btnBack->setVisible(true);
-	}
-
 	// save error
 	if (state == 994)
 	{
@@ -537,7 +506,7 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 	// dialog - see COOP_DLG_WAIT_PLAYERS. Wording comes from waitingTitle(), so
 	// it follows the peer instead of the push site; the shared host-wait block
 	// below does the rest. It closes by itself once everybody is here (think()).
-	if (state == COOP_DLG_WAIT_PLAYERS)
+	if (state == COOP_DLG_WAIT_PLAYERS || state == COOP_DLG_WAIT_BASES) // the end of an earlier wait is no answer about this one
 	{
 		wentOnByItself = false;
 	}
@@ -632,79 +601,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		setWaitAction(state != COOP_DLG_WAIT_PLAYERS && waitSatisfied());
 	}
 
-	// Main campaign base defense
-	if (state == 77)
-	{
-
-		_txtTitle->setText(CoopNames::sentence(_game->getLanguage(), "STR_COOP_WAITING_FOR", "STR_COOP_WAITING_FOR_RECONNECT_ANY", waitedPlayers()));
-		fitTitle();
-
-		_btnBack->setText("Disconnect");
-		_btnBack->setVisible(true);
-
-		Json::Value obj;
-		obj["state"] = "sendCraft";
-		_game->getCoopMod()->sendTCPPacketData(obj.toStyledString());
-
-	}
-
-	if (state == 88)
-	{
-		_txtTitle->setText(CoopNames::sentence(_game->getLanguage(), "STR_COOP_WAITING_FOR", "STR_COOP_WAITING_FOR_RECONNECT_ANY", waitedPlayers()));
-		fitTitle();
-
-		_btnBack->setText("Disconnect");
-		_btnBack->setVisible(true);
-
-
-		// coop new  battle
-		if (_game->getCoopMod()->getCoopCampaign() == false && _game->getCoopMod()->getCoopStatic() == true)
-		{
-
-			Base* selected_base = _game->getSavedGame()->getSelectedBase();
-
-			for (auto* soldier : *selected_base->getSoldiers())
-			{
-
-				// new coop soldier
-				if (soldier->getCraft())
-				{
-
-					soldier->setCoopBase(selected_base->_coop_base_id);
-					soldier->setCoopCraft(soldier->getCraft()->getId());
-					soldier->setCoopCraftType(soldier->getCraft()->getType());
-				}
-				else
-				{
-
-					soldier->setCoopBase(-1);
-					// clear the persisted seat too, or a soldier taken off the craft is
-					// re-seated from the stale id when the co-op base is next rebuilt
-					// (the sibling block below already does this).
-					soldier->setCoopCraft(-1);
-					soldier->setCoopCraftType("");
-				}
-			}
-		}
-
-		Json::Value obj;
-		obj["state"] = "sendCraft";
-		_game->getCoopMod()->sendTCPPacketData(obj.toStyledString());
-
-	}
-
-	if (state == 0)
-	{
-	}
-
-	// base orig
-	if (state == 66)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Go to Geoscape to begin the co-op mission.");
-		_btnBack->setVisible(true);
-	}
-
 	// coop: the host's battle streaming in (an accepted battle_offer) - think() shows the received share
 	if (state == COOP_DLG_BATTLE_DOWNLOAD)
 	{
@@ -741,57 +637,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setText("Disconnect");
 		_btnBack->setVisible(true);
 
-	}
-
-	// CLIENT DATA
-	if (state == 4)
-	{
-
-		// coop new  battle
-		if (_game->getCoopMod()->getCoopCampaign() == false && _game->getCoopMod()->getCoopStatic() == true)
-		{
-
-			Base* selected_base = _game->getSavedGame()->getSelectedBase();
-
-			for (auto* soldier : *selected_base->getSoldiers())
-			{
-
-				// new coop soldier
-				if (soldier->getCraft())
-				{
-
-					soldier->setCoopBase(selected_base->_coop_base_id);
-					soldier->setCoopName(soldier->getName());
-					soldier->setCoopCraft(soldier->getCraft()->getId());
-					soldier->setCoopCraftType(soldier->getCraft()->getType());
-				}
-				else
-				{
-
-					soldier->setCoopBase(-1);
-					soldier->setCoopCraft(-1);
-					soldier->setCoopCraftType("");
-				}
-
-			}
-
-		}
-
-		_game->getCoopMod()->load_state = "Please wait";
-
-		_txtTitle->setText(_game->getCoopMod()->load_state + "...");
-
-		_btnBack->setText("Disconnect");
-		_btnBack->setVisible(true);
-
-	}
-
-
-
-	if (state == 100)
-	{
-		_txtTitle->setVisible(true);
-		_txtTitle->setText("PLayer Connected!");
 	}
 
 	// TCP
@@ -920,46 +765,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		{
 			Log(LOG_INFO) << "[coop] battle ended: reason=\"seatLeft\" (host connection lost, local teardown, no debrief)";
 		}
-	}
-
-	// out of sync
-	if (state == 999)
-	{
-
-		_txtTitle->setText("ERROR: Out Of Sync");
-		_btnBack->setVisible(true);
-
-		// disconnect
-		connectionTCP::_coopGamemode = 0;
-		_game->getCoopMod()->disconnectTCP();
-
-	}
-
-	// JSON ERROR
-	if (state == 250)
-	{
-
-		_txtTitle->setText("ERROR: Invalid or corrupted packet data");
-		_btnBack->setVisible(true);
-
-		// disconnect
-		connectionTCP::_coopGamemode = 0;
-		_game->getCoopMod()->disconnectTCP();
-	}
-
-	// Mod Compatibility
-	if (state == 1000)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Mod Compatibility Issue.\nMake sure that all players have the same mods.");
-		_btnBack->setVisible(true);
-
-		// disconnect
-		connectionTCP::_coopGamemode = 0;
-		_game->getCoopMod()->disconnectTCP();
-
-		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
-
 	}
 
 	// new  battle
@@ -1798,7 +1603,7 @@ void CoopState::previous(Action *)
 	// COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
 	// must actually tear the connection down, not merely pop the dialog and leave
 	// the client half-attached.
-	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || isWorldDownloadDialog(global_state)
+	if (global_state == 1 || global_state == 3 || global_state == 15 || isWorldDownloadDialog(global_state)
 		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
 
@@ -1830,7 +1635,7 @@ void CoopState::previous(Action *)
 		_game->setState(new GoToMainMenuState(false));
 	}
 	// coop: the constructors of
-	// 440 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
+	// 440 / 16 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
 	// disconnectTCP() has already replaced the whole stack with GoToMainMenuState (issue #82), so that pop removed it and the dialog
 	// became the only state. Popping it here emptied the stack and Game::run crashed reading it. The only state leaves through
 	// GoToMainMenuState instead, as 21 does; every other dialog pops exactly as before.

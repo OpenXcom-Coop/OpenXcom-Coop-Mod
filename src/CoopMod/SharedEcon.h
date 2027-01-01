@@ -801,6 +801,9 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg = "",
                const std::vector<int>& ids = {}, bool flag = false,
                const Json::Value& rows = Json::Value(), const Json::Value& text = Json::Value(),
                const std::string& craftType = "");
+/// HOST, Separate: the UFO this craft of another player followed is lost. Its owner gets the window that asks where it
+/// flies now. @a lastPlace is where the UFO was last seen, with the UFO's number.
+void hostAskLostUfoCraft(Game* game, const Craft* craft, const Target* lastPlace);
 /// Co-op text a peer renders in ITS OWN language - a node {t: literal} (a
 /// player-typed or language-neutral string) or {k: key, a: [args]} = tr(k) with each arg (a node, or an integer)
 /// applied in order (vanilla's tr(...).arg(...) chain). hostAlert's @a text, when given, replaces @a msg on the replica.

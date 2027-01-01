@@ -190,9 +190,11 @@ static void startUdpPingThread()
 				{
 					if (udpPeerEnded(peer))
 						return;
+					continue;
 				}
+				CoopLines::setSilence(peer.line, static_cast<unsigned>(peer.transport->silentMs()));
 				// The round trip comes from the transport. A PING in the queue of the game's messages would have to wait for them.
-				else if (round % 20 == 0 && peer.transport->isPeerReady() && peer.transport->currentRttMs() != 0)
+				if (round % 20 == 0 && peer.transport->isPeerReady() && peer.transport->currentRttMs() != 0)
 					CoopLines::setPing(peer.line, static_cast<unsigned>(peer.transport->currentRttMs()));
 			}
 			std::this_thread::sleep_for(std::chrono::milliseconds(50));

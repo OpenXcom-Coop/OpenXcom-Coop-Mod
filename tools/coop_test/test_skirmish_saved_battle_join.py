@@ -458,6 +458,9 @@ def row_lobby_left(row, save, seed, online):
         ev["host"]["joined"] = kept(host)
         session.click_widget_ready(client, "DISCONNECT")
         client.wait_for("client back on the server list", lambda: top(client) == "ServerList", timeout=STEP_S)
+        host.wait_for("the host's window about the player who left", lambda: (host.cmd(
+            {"cmd": "coop_dialog_info"}).get("title") or "").endswith(" has left the server") or None, timeout=60)
+        session.click_widget_ready(host, "OK")
         host.wait_for("the host sees the player leave", lambda: (
             top(host) == "LobbyMenu" and not host.cmd({"cmd": "lobby_state"}).get("startEligible")) or None, timeout=60)
         ev["host"]["left"] = kept(host)
