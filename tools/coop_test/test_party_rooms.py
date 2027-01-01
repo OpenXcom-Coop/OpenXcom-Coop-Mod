@@ -6,7 +6,7 @@ the second one through the relay, because its direct way is blocked.
   open          the host's new room has four places, and nobody else can use the host's name
   address       the same for a guest who types the host's address. The guest reads why
   one_room      every guest comes in through the same room. After each one the room list and the answer on the local
-                network say how many players are there. A game with all its players is not in the list and takes nobody
+                network say how many players are there. A game with all its players is still in the list and takes nobody
   same_name     somebody who uses a guest's name is refused before any address is passed on
   leave         a guest leaves the lobby: the others stay connected, the room is the same one with a free place, and the
                 guest comes back into it
@@ -138,9 +138,9 @@ def said(what, fails):
 def shown_count(p, players):
     """The room is the first one, and list and local network say this many players."""
     room = p.rooms[0]
-    want = "%d/%d" % (players, PLACES) if players < PLACES else None
+    want = "%d/%d" % (players, PLACES)
     return said("list with %d players" % players, settles(lambda: in_list(p.stub, room), want)) \
-        + (said("local network with %d players" % players, settles(lambda: on_lan(room), want)) if want else []) \
+        + said("local network with %d players" % players, settles(lambda: on_lan(room), want)) \
         + ([] if room in p.stub.open_rooms() else ["with %d players the room is closed" % players])
 
 
@@ -199,7 +199,7 @@ def row_one_room(p):
 def row_same_name(p):
     if p.players == PLACES:   # a place has to be free, a full game refuses everybody
         p.leave(p.players - 1)
-    fails = name_in_use(p, p.names[1])
+    fails = shown_count(p, min(p.players, PLACES - 1)) + name_in_use(p, p.names[1])
     if p.players == PLACES:
         p.rejoin(p.players - 1, wait=False)
         p.wait_joined(p.players - 1)
