@@ -6805,6 +6805,14 @@ bool BattleAuthority::seatMapped(int seat) const
 	return seat >= 0 && seat < kMaxSeats && _seatFaction[seat] != kUnmapped;
 }
 
+int BattleAuthority::seatCount() const
+{
+	int n = 0;
+	for (int seat = 0; seat < kMaxSeats; ++seat)
+		n += seatMapped(seat) ? 1 : 0;
+	return n;
+}
+
 bool BattleAuthority::mySideActive(const SavedBattleGame* s) const
 {
 	if (!s)
@@ -17784,7 +17792,7 @@ int busyOwnerSeat()
 		}
 	}
 
-	if (g_coopClientPending.active && connectionTCP::seatCount() == 2)
+	if (g_coopClientPending.active && coopBattleAuthority().seatCount() == 2)
 	{
 		// 2-seat bridge, exactly as older versions do it: with
 		// two seats the blocker is unambiguously the other one. Never extended to
@@ -21985,8 +21993,7 @@ static int coopEndTurnComputeNeeded(SavedBattleGame* save)
 	if (!save)
 		return 0;
 	int needed = 0;
-	const int seats = std::max(1, connectionTCP::seatCount());
-	for (int s = 0; s < seats && s < kMaxSeats; ++s)
+	for (int s = 0; s < kMaxSeats; ++s)
 	{
 		if (coopEndTurnSeatLive(save, s))
 			++needed;
@@ -22005,20 +22012,26 @@ static int coopEndTurnComputeNeeded(SavedBattleGame* save)
 // side" question - wrapping there would silently turn the LAST pass of
 // a side into an ordinary one). Deliberately no default argument: every
 // caller states its own intent explicitly.
+// With three or more players a player who is missing keeps its place in the order: the battle waits for it, and
+// nobody else gets its turn.
 static int coopBatonResolve(SavedBattleGame* save, int from, bool wrap)
 {
-	const int seats = std::min(std::max(1, connectionTCP::seatCount()), kMaxSeats);
-	const int start = std::max(0, from);
-	for (int s = start; s < seats; ++s)
+	const bool keepsPlace = coopBattleAuthority().seatCount() > 2;
+	const auto live = [&](int s)
 	{
-		if (coopEndTurnSeatLive(save, s))
+		return keepsPlace && coopBattleAuthority().seatMapped(s) ? coopEndTurnSeatHasLiveUnit(save, s) : coopEndTurnSeatLive(save, s);
+	};
+	const int start = std::max(0, from);
+	for (int s = start; s < kMaxSeats; ++s)
+	{
+		if (live(s))
 			return s;
 	}
 	if (!wrap)
 		return -1;
-	for (int s = 0; s < start && s < seats; ++s)
+	for (int s = 0; s < start && s < kMaxSeats; ++s)
 	{
-		if (coopEndTurnSeatLive(save, s))
+		if (live(s))
 			return s;
 	}
 	return -1;
@@ -22165,8 +22178,7 @@ static void emitTally(SavedBattleGame* save)
 	}
 	else
 	{
-		const int seats = std::max(1, connectionTCP::seatCount());
-		for (int s = 0; s < seats && s < kMaxSeats; ++s)
+		for (int s = 0; s < kMaxSeats; ++s)
 		{
 			if (coopEndTurnSeatLive(save, s) && g_hostReady[s])
 				readySeats.push_back(s);
@@ -22240,8 +22252,7 @@ static void tryCommit(SavedBattleGame* save)
 	if (needed <= 0)
 		return;
 	int count = 0;
-	const int seats = std::max(1, connectionTCP::seatCount());
-	for (int s = 0; s < seats && s < kMaxSeats; ++s)
+	for (int s = 0; s < kMaxSeats; ++s)
 	{
 		if (coopEndTurnSeatLive(save, s) && g_hostReady[s])
 			++count;
@@ -22395,15 +22406,17 @@ void seedRejoinPhase(int phase)
 	Log(LOG_INFO) << "[coop-handshake] rejoin END TURN side-phase counter seeded to " << phase;
 }
 
-// see CoopEndTurn.h. Seat 0 is this host and every other seat is the one
-// peer (coopEndTurnSeatConnected()), so the returning player's seat is every seat but 0 in this 2-seat build.
+// see CoopEndTurn.h. The returning seat is the one whose message is being handled.
 void onSeatRejoined(SavedBattleGame* save)
 {
 	if (!save || !isCoopBattle() || !coopBattleAuthority().hostSim)
 		return;
+	const int returning = CoopNet::sender();
 	int droppedPresses = 0;
 	for (int s = 1; s < kMaxSeats; ++s)
 	{
+		if (returning > 0 && s != returning)
+			continue; // the press of a player who stayed
 		if (g_hostReady[s])
 			++droppedPresses;
 		g_hostReady[s] = false;
@@ -30591,6 +30604,26 @@ void showRefusalKey(const char* key, BannerClass cls = BannerClass::Terminal)
 	setBanner(bs, bs->getGame()->getLanguage()->getString(key), cls);
 }
 
+/// The refusal over a unit that another seat commands. With three or more players it says whose soldier it is.
+void showNotYourUnit(const BattleUnit* unit)
+{
+	const BattleAuthority& a = coopBattleAuthority();
+	BattlescapeState* bs = activeBattlescapeState();
+	if (bs && unit && a.seatCount() > 2)
+	{
+		for (int seat = 0; seat < 4; ++seat)
+		{
+			const std::string name = a.seatMapped(seat) && a.commandsUnit(unit, seat) ? seatDisplayName(bs, seat) : std::string();
+			if (!name.empty())
+			{
+				setBanner(bs, bs->getGame()->getLanguage()->getString("STR_COOP_DENY_PLAYERS_UNIT").arg(name), BannerClass::Terminal);
+				return;
+			}
+		}
+	}
+	showRefusalKey("STR_COOP_DENY_NOT_YOUR_UNIT");
+}
+
 std::string g_waitingForJoinShown; // the host's line as it was shown last
 
 /// The host's line while players have not joined the battle yet, with the names of all of them.
@@ -30659,7 +30692,7 @@ bool refuseControl(Control c, const BattleUnit* u, const SavedBattleGame* s)
 	{
 		// coop: a pressed END TURN gets its own text (see coopRefuseIfReadied()).
 		if (!coopRefuseIfReadied(u, s))
-			showRefusalKey("STR_COOP_DENY_NOT_YOUR_UNIT");
+			showNotYourUnit(u);
 		return true;
 	}
 
@@ -30681,7 +30714,7 @@ bool refuseInventoryOpen(const BattleUnit* u, const SavedBattleGame* s)
 	// opens to LOOK and every placement is refused at its execution point.
 	if (u && !coopBattleAuthority().commandsUnit(u))
 	{
-		showRefusalKey("STR_COOP_DENY_NOT_YOUR_UNIT");
+		showNotYourUnit(u);
 		return true;
 	}
 	return false;
@@ -30745,7 +30778,7 @@ bool refuseSelectUnitClick(const BattleUnit* target)
 	// The EXISTING not_your_unit row, reused rather than duplicated - the
 	// same ownership reason the wire deny carries. The hard gates' ownership
 	// term reuses it the same way.
-	showRefusalKey("STR_COOP_DENY_NOT_YOUR_UNIT");
+	showNotYourUnit(target);
 	return true;
 }
 
@@ -37024,7 +37057,7 @@ static const char* coopGiftRefusal(const BattleUnit* unit, int giverSeat, int ta
 		return "pvp";
 	if (coopEquipOpen())
 		return "equip_phase";
-	if (target < 0 || target >= connectionTCP::seatCount() || target == giverSeat)
+	if (!coopBattleAuthority().seatMapped(target) || target == giverSeat)
 		return "bad_target";
 	if ((int)unit->getCoopSeat() != giverSeat)
 		return "not_owner";
@@ -37205,7 +37238,7 @@ void connectionTCP::giftBattleUnit(BattleUnit* unit, int newOwnerId, bool /*broa
 {
 	// every in-battle gift - a soldier, a tank, any player-side unit, in every mode - is the host-checked order
 	// (coopGiftOrder). There is no local flip; a legacy `giveUnit` message is dropped by the peer.
-	if (!canGiftBattleUnit(unit) || newOwnerId < 0 || newOwnerId >= seatCount() || newOwnerId == localSeat())
+	if (!canGiftBattleUnit(unit) || !coopBattleAuthority().seatMapped(newOwnerId) || newOwnerId == localSeat())
 	{
 		Log(LOG_WARNING) << "[coop-gift] rejected battle gift: invalid unit, owner, or target";
 		return;

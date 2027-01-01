@@ -265,6 +265,8 @@ en-US:
   STR_COOP_DENY_WEAPON_MISSING: "Order cancelled - weapon unavailable"
   STR_COOP_DENY_ITEM_MISSING: "Order cancelled - item unavailable"
   STR_COOP_DENY_NOT_YOUR_UNIT: "Not one of your soldiers"
+  # coop: the same with three or four players, {0} = the player whose soldier it is
+  STR_COOP_DENY_PLAYERS_UNIT: "{0}'s soldier"
   STR_COOP_DENY_TURN_OVER: "The turn has already ended"
   # coop: the combat admission deny `cannot_use` - the one
   # refusal vanilla has no text for (canUseWeapon() false with no message).

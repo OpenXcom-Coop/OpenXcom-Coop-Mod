@@ -381,6 +381,9 @@ struct BattleAuthority
 	/// for an unmapped seat. Read-only.
 	bool seatMapped(int seat) const;
 
+	/// How many players this battle has, with and without soldiers: the seats in the seat->faction store.
+	int seatCount() const;
+
 	/// True iff the currently active side in @a s (SavedBattleGame::
 	/// getSide()) is the faction this machine's localSeat commands
 	/// (factionOf(localSeat)). False if @a s is null.
