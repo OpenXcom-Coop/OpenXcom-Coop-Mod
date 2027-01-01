@@ -27,7 +27,6 @@ Exit 0 = all rows pass, 2 = a row failed.
 import sys
 import time
 
-import harness
 import test_shared_selection as selection
 import test_shared_selection_presence as pres
 import test_shared_selection_purchase as pur
@@ -49,18 +48,12 @@ def item_row(r, item):
     return next((row for row in r.get("rows") or [] if row.get("item") == item), {})
 
 
-def seats(drawn):
-    """The seats that the hook reads from the colours on the screen: there the client has its real number."""
-    real = harness.CLIENT_SEAT
-    return drawn and [{real: 1, 1: real}.get(seat, seat) for seat in drawn]
-
-
 def marks(r, item):
-    return seats(item_row(r, item).get("marks"))
+    return item_row(r, item).get("marks")
 
 
 def all_marks(r):
-    return {row.get("item") or (row.get("cells") or [""])[0]: seats(row["marks"]) for row in r.get("rows") or [] if row.get("marks")}
+    return {row.get("item") or (row.get("cells") or [""])[0]: row["marks"] for row in r.get("rows") or [] if row.get("marks")}
 
 
 def want_marks(gcs, want, ctx, key, timeout=SEL_S):
@@ -127,7 +120,7 @@ def total_text(r):
 
 def names_in_colour(gc, name, seat):
     items = rows(gc).get("textItems") or []
-    return any(t.get("text") == name and t.get("visible") is True and seats(t.get("seats")) == [seat] for t in items), [
+    return any(t.get("text") == name and t.get("visible") is True and t.get("seats") == [seat] for t in items), [
         {k: t.get(k) for k in ("text", "visible", "seats")} for t in items if name in str(t.get("text"))]
 
 
