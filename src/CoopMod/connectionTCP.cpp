@@ -43585,8 +43585,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		CoopNet::answer(root);
 
-		// coop: the X-COM player's arc articles that waited for it to hold this world
-		SharedEcon::sendHeldXcomArticles(_game);
+		// coop: the arc articles that waited for the other players to hold this world
+		SharedEcon::sendHeldArticles(_game);
 
 	}
 

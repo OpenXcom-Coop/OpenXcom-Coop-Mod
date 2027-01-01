@@ -23,6 +23,7 @@ import glob
 import os
 import time
 
+import geo
 from harness import LAND_LON, LAND_LAT, EXE as _GAME_EXE, machines
 
 HOST_LON, HOST_LAT = 0.35, 0.85
@@ -324,7 +325,8 @@ def new_campaign(host, client, port="47900",
                 # Mod factions may require month-zero decisions (for example
                 # ROSIGMA Strategy Selection) before their initialized base can
                 # be contributed to the host.
-                client.cmd({"cmd": "dismiss_popup"})
+                if not geo.close_pages(client):
+                    client.cmd({"cmd": "dismiss_popup"})
             return None
 
         host.wait_for("all players placed bases", client_startup_complete, timeout=120)
@@ -351,8 +353,9 @@ def new_campaign(host, client, port="47900",
     try:
         client.wait_for(
             "session up",
-            lambda: "GeoscapeState" in _states(client)[-1]
-                    if _states(client) else None,
+            # the story pages of a mod's first day are closed on the way
+            lambda: not geo.close_pages(client) and ("GeoscapeState" in _states(client)[-1]
+                    if _states(client) else None),
             timeout=120,
         )
     except TimeoutError:

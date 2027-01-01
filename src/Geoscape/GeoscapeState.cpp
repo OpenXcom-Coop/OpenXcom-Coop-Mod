@@ -7250,6 +7250,10 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 					&& std::find(scriptPlayers.begin(), scriptPlayers.end(), name) != scriptPlayers.end())
 					arcPlayers.push_back(name);
 			}
+			// A second player with a faction of its own plays the first day in a world of its own first. Only its own
+			// topics count there: a pass for the host would file the host's topics with the one base there is.
+			if (_game->getCoopMod()->isInitialSeparateContributionWorld())
+				arcPlayers.assign(1, connectionTCP::seatName(connectionTCP::localSeat()));
 		}
 
 		// first we need to build a list of "valid" commands
@@ -7383,14 +7387,29 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			readFor(player);
 			// With private Separate research each player's topics belong to that
 			// player, like an owned geoscape event. The host grants every player's
-			// topics but opens an arc's Ufopaedia article only for its own player's.
+			// topics but opens an arc's Ufopaedia article only for its own player's. In the first month the topics, and so
+			// the articles, are those of all players of the faction, but for one who knows the topic from its own first day.
 			// Shared research, PvP,
 			// SHARED and single-player campaigns open every arc article as before. The alien player of a PvP campaign on one
 			// world opens none: they go to the X-COM player.
-			const bool showArcArticles = (missionOwner.empty()
-				|| !save->usesSeparatePrivateResearch()
-				|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat()))
-				&& SeparateEcon::showsHostNotices(_game);
+			std::vector<std::string> arcTopics; // coop: what this pass grants, in order
+			// Notes a topic just before it is granted, and tells whether its article opens here.
+			auto noteArcTopic = [&](const RuleResearch* topic)
+			{
+				if (!topic) return false;
+				std::vector<std::string> readers; // none named: everybody
+				if (privateArcs)
+					for (const std::string& name : save->economyPlayers())
+						if (name == player || (month == 0 && !save->isResearchedForPlayer(topic, name, false)
+								&& save->getSeparateCampaign().isSameFaction(name, player)))
+							readers.push_back(name);
+				arcTopics.push_back(topic->getName());
+				// the later months send the topics themselves below, and each machine opens its articles
+				if (!h17cArcMark.isNull() || month == 0) SharedEcon::noteGrantArticle(_game, topic, readers);
+				return (readers.empty() || std::find(readers.begin(), readers.end(),
+					connectionTCP::seatName(connectionTCP::localSeat())) != readers.end())
+					&& SeparateEcon::showsHostNotices(_game);
+			};
 
 			// coop: whose research an arc's topics go to. Factions and private research have their own arcs per player, so the
 			// topics are that player's. The month-zero topics seed the research of the whole faction from the first base.
@@ -7409,7 +7428,6 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 				else if (privateArcs)
 					continue; // a player without a base has nowhere to file a topic: asked again next month
 			}
-			std::vector<std::string> arcTopics; // coop: what this pass grants, in order
 
 			// start processing command array
 			for (auto* arcCommand : arcScriptsOf[player])
@@ -7445,9 +7463,8 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 				if (canAddOneMore && !disabledSeqArcs.empty())
 				{
 					auto* ruleResearchSeq = mod->getResearch(disabledSeqArcs.front(), true); // take first
+					const bool showArcArticles = noteArcTopic(ruleResearchSeq); // coop: whose article vanilla opens below
 					save->addFinishedResearch(ruleResearchSeq, mod, hq, true);
-					SharedEcon::noteGrantArticle(_game, ruleResearchSeq); // coop: the article vanilla opens below
-					if (ruleResearchSeq) arcTopics.push_back(ruleResearchSeq->getName());
 					++arcsEnabled;
 					if (ruleResearchSeq)
 					{
@@ -7468,9 +7485,8 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 				if (canAddOneMore && !disabledRngArcs.empty())
 				{
 					auto* ruleResearchRng = mod->getResearch(disabledRngArcs.choose(), true); // take random
+					const bool showArcArticles = noteArcTopic(ruleResearchRng); // coop: whose article vanilla opens below
 					save->addFinishedResearch(ruleResearchRng, mod, hq, true);
-					SharedEcon::noteGrantArticle(_game, ruleResearchRng); // coop: the article vanilla opens below
-					if (ruleResearchRng) arcTopics.push_back(ruleResearchRng->getName());
 					++arcsEnabled; // for good measure :)
 					if (ruleResearchRng)
 					{

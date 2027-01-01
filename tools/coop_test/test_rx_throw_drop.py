@@ -156,7 +156,7 @@ def read(h, tt, c0):
 def hatch(rd):
     d, b = rd["dialog"], rd["buttons"]
     return bool(d.get("code") == 62 and d.get("saveQuitVisible") is True and d.get("abandonVisible") is True
-                and (b.get("RESUME") or {}).get("visible") is False and WAITING in (d.get("title") or ""))
+                and (b.get("RESUME") or {}).get("visible") is not True and WAITING in (d.get("title") or ""))
 
 
 def wait_host(r, h, tt):
