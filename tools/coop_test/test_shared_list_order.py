@@ -490,6 +490,7 @@ def shared_setup(x):
         raise RuntimeError("setup orders differ (guard)")
 def up_shared():
     js = shared_fixture.bring_up(*BOOT_SHARED, host_options=WHEEL, client_options=WHEEL)
+    shared_fixture.soldiers_of_two(js.host, js.client)
     return X(js.host, js.client, {H: HB, C: HB}), js.shutdown
 def up_separate():
     host = GameClient(H, BOOT_SEPARATE[1][0], make_user_dir(BOOT_SEPARATE[0] + "_host"))
