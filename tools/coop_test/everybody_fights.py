@@ -161,7 +161,10 @@ class Battle(plays.Run):
             gc.cmd({"cmd": "profile_ok", "top": True})
         elif tops[-1:] == ["NextTurnState"]:
             gc.cmd({"cmd": "close_nextturn"})       # the waiting window of who came back lies under it
-        return "BattlescapeState" in tops and not any(t in tops for t in ("CoopState", "Profile"))
+        elif tops[-1:] == ["InfoboxOKState"]:
+            gc.cmd({"cmd": "inject_input", "kind": "key", "key": plays.ESCAPE})    # a soldier is down: the battle goes on after OK
+        # or the battle has ended with this player away, and everybody is on the page
+        return PAGE in tops or ("BattlescapeState" in tops and not any(t in tops for t in ("CoopState", "Profile")))
 
     def runs(self):
         """The computer moves, or the host still shows something. A shot that answers an order belongs to no player."""
@@ -189,6 +192,11 @@ class Battle(plays.Run):
         raise AssertionError("the windows did not close: %s" % self.p.describe())
 
     def close(self, n, gc, top, choice):
+        if top == "CoopState" and PB.page_open(gc):
+            # "X-COM has left the battle", over the page of those who played the aliens
+            if gc.cmd({"cmd": "coop_dialog_info"}).get("backVisible"):
+                gc.cmd({"cmd": "coop_dialog_back"})
+            return
         if top in ("BattlescapeState", PAGE, "MainMenuState") or PB.page_open(gc):
             return
         if top == "VoteMenu":
