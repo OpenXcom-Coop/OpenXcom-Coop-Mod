@@ -2881,6 +2881,20 @@ void BattlescapeGenerator::runInventory(Craft *craft)
 	deployXCOM(nullptr, nullptr);
 	delete data;
 	delete set;
+
+	// coop: the screen opens on an own soldier, another player's one can only be looked at
+	const BattleUnit *selected = _save->getSelectedUnit();
+	if (selected && selected->getGeoscapeSoldier() && !SharedEcon::ownsSoldier(_game, selected->getGeoscapeSoldier()))
+	{
+		for (auto* unit : *_save->getUnits())
+		{
+			if (unit->getGeoscapeSoldier() && SharedEcon::ownsSoldier(_game, unit->getGeoscapeSoldier()))
+			{
+				_save->setSelectedUnit(unit);
+				break;
+			}
+		}
+	}
 }
 
 /**

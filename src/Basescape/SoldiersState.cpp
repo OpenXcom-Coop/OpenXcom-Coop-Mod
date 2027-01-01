@@ -871,7 +871,8 @@ void SoldiersState::btnInventoryClick(Action *)
 		if (_availableOptions.empty() || _cbxScreenActions->getSelected() == 0)
 		{
 			size_t idx = _lstSoldiers->getSelectedRow();
-			if (idx < _filteredListOfSoldiers.size())
+			// coop: not another player's soldier, then the first own one stays selected (BattlescapeGenerator::runInventory)
+			if (idx < _filteredListOfSoldiers.size() && SharedEcon::ownsSoldier(_game, _filteredListOfSoldiers[idx]))
 			{
 				int soldierId = _filteredListOfSoldiers[idx]->getId();
 				for (auto* unit : *bgame->getUnits())

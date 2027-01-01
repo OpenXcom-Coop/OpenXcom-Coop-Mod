@@ -38,11 +38,11 @@
 #include "../Geoscape/CraftErrorState.h"
 #include "../Engine/Language.h"
 #include "CoopState.h"
+#include "CoopNames.h"
+#include "CoopPlayers.h"
 #include "CoopLobby.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
-#include "CoopNames.h"
-#include "CoopPlayers.h"
 #include "DirectConnect.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateEcon.h"
@@ -62,8 +62,6 @@
 #include "CoopBattleSetup.h"
 #include "CraftSeats.h"
 #include "BattleAuthority.h"
-#include "CoopNames.h"
-#include "CoopPlayers.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include "CoopMapFiles.h"
@@ -558,7 +556,8 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		}
 		else
 		{
-			_txtTitle->setText(tr("STR_COOP_WAITING_FOR_BASES_ANY"));
+			_txtTitle->setText(basesHoldTitle());
+			_txtTitle->setHeight(std::max(_txtTitle->getHeight(), _txtTitle->getTextHeight()));
 		}
 
 		_btnBack->setVisible(false);
@@ -1220,6 +1219,13 @@ std::vector<std::string> CoopState::waitedPlayers() const
 {
 	if (!harnessWaitedPlayers.empty())
 		return harnessWaitedPlayers;
+	// the first bases of a Separate campaign: the players who have none yet
+	if (global_state == COOP_DLG_WAIT_BASES && _game->getCoopMod()->isSeparateCampaign())
+	{
+		const std::vector<std::string> noBase = SeparateEcon::playersWithoutBase(_game->getSavedGame());
+		if (!noBase.empty())
+			return noBase;
+	}
 	std::vector<std::string> open, others;
 	for (int seat : CoopPlayers::others())
 	{
@@ -1231,6 +1237,19 @@ std::vector<std::string> CoopState::waitedPlayers() const
 			open.push_back(player.name);
 	}
 	return open.empty() ? others : open; // everybody is in the game: the wait is for an answer
+}
+
+/**
+ * The text of a player who has placed the first base: whose base is still missing, then that the host has to go on.
+ * With two players the host sends no names.
+ */
+std::string CoopState::basesHoldTitle() const
+{
+	std::vector<std::string> names = harnessWaitedPlayers;
+	const bool known = !names.empty() || SeparateEcon::hostFirstBases(names);
+	if (known && names.empty())
+		return tr("STR_COOP_WAITING_FOR_BEGIN").arg(CoopPlayers::name(0));
+	return CoopNames::sentence(_game->getLanguage(), "STR_COOP_WAITING_FOR_BASES", "STR_COOP_WAITING_FOR_BASES_ANY", names);
 }
 
 /**
@@ -1255,8 +1274,8 @@ bool CoopState::alienHostBaseWait() const
 
 /**
  * Is the thing this host-wait dialog waits for satisfied right now? Campaign
- * base placement waits until the authoritative host world contains a base owned
- * by the joining player's name; the player wait is answered by resume_ack.
+ * base placement waits until the authoritative host world contains a base of
+ * every player; the player wait is answered by resume_ack.
  */
 bool CoopState::waitSatisfied() const
 {
@@ -1265,6 +1284,9 @@ bool CoopState::waitSatisfied() const
 		// PvP gm2 is the alien side and never places a base.
 		if (connectionTCP::getCoopGamemode() == 2)
 			return true;
+		// the player list is complete since the start of the campaign, so nobody's base is forgotten
+		if (_game->getCoopMod()->isSeparateCampaign() && _game->getSavedGame()->getCoopPlayers().size() > 2)
+			return SeparateEcon::playersWithoutBase(_game->getSavedGame()).empty();
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{
 			const std::string owner = _game->getCoopMod()->getCurrentClientName();
@@ -1541,6 +1563,11 @@ void CoopState::think()
 			{
 				connectionTCP::session.consumeCampaignBegun();
 				_game->popState();
+			}
+			else if (global_state == COOP_DLG_CLIENT_HOLD && _txtTitle->getText() != basesHoldTitle())
+			{
+				_txtTitle->setText(basesHoldTitle()); // one more player has a base
+				_txtTitle->setHeight(std::max(_txtTitle->getHeight(), _txtTitle->getTextHeight()));
 			}
 			// issue #91: nothing else can release this dialog - it has no button and
 			// no timeout - so a release that never comes freezes the client for good
