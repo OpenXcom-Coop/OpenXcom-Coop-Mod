@@ -115,6 +115,8 @@ def round_(r, row, p, kind, dice):
     r.cell(row + "-old_seats", all(seat == n for n, seat in seats.items()), seats)
     if kind == "battle":
         L.battle_equal(r, row, p)
+        chosen = {n: PB.battle_state(p.seat(n)).get("selectedId") for n in range(GAMES)}
+        r.cell(row + "-everybody_has_an_own_soldier_selected", all(uid in PB.soldiers(p.host, n) for n, uid in chosen.items()), chosen)
         r.cell(row + "-everybody_walks", all([bool(PB.step(p, n)) for n in range(GAMES)]), L.screens(p))
         all_home(p)
     else:

@@ -33673,7 +33673,13 @@ void selectOwnUnitAtEntry(Game* game)
 	// single unconditional call at the pump point and is completely inert
 	// in SP and outside a co-op battle.
 	if (!game || !isCoopBattle())
+	{
+		// a client that loads the same battle again (it came back with the same game, or its copy was repaired) gets
+		// the selection of the host's file, so it selects again. Not the host: its selection off its side is the AI's.
+		if (!coopBattleAuthority().hostSim)
+			g_entrySelectDoneBattleId = 0;
 		return;
+	}
 	// not while the pre-battle equip phase is open - the
 	// entry selection runs after the equip end, i.e. after the host's startFirstTurn() re-selected the ramp's unit.
 	if (coopEquipOpen())
