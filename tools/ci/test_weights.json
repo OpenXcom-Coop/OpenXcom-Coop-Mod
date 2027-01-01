@@ -13,6 +13,7 @@
   "test_alien_equip_off": 21.0,
   "test_alien_equip_start_casualty": 20.0,
   "test_alien_player_no_equip_craft": 12.0,
+  "test_alien_turns_before_side_change": 3.5,
   "test_aliens_crashed_chat": 48.3,
   "test_all_aliens_zombie": 12.0,
   "test_ambient_sound_ends": 37.5,
