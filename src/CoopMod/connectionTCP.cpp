@@ -7044,7 +7044,7 @@ struct Peer { int seat = -1; int x = -1; int y = -1; bool on = false; Uint32 hea
 struct Drawn { bool ptr = false; int x = -1; int y = -1; bool nameShown = false; int nameX = -1; int nameY = -1; std::string name;
 	int held = -1; int heldX = -1; int heldY = -1; // coop: the partner's held item drawn (-1 = none)
 	std::vector<int> ptrShades; std::vector<int> namePositions; }; // the pointer's four outline colours, the name's colours
-struct View { const State* owner = nullptr; Cursor* ptr = nullptr; CoopPlayerText* name = nullptr;
+struct View { State* owner = nullptr; Cursor* ptr = nullptr; CoopPlayerText* name = nullptr;
 	Surface* held = nullptr; int heldId = -1; // coop: the held item's picture and the item it shows
 	int seat = -1; }; // the seat whose colour the pointer and the name are drawn in (-1 = none yet)
 static std::mutex g_mx;           // g_peer, g_drawn and the g_last* fields (the probe may read them off the main thread)
@@ -7388,14 +7388,10 @@ static void coopEquipComputeCounted(SavedBattleGame* save)
 	}
 }
 
-// A seat is present unless its player is missing. While the battle waits and nobody is missing (a copy is repaired) no
-// other player is present.
+// A seat is present while its player plays: not one who is missing, loads the battle or gets a fresh copy of it.
 static bool coopEquipSeatPresent(int seat)
 {
-	if (seat == coopBattleAuthority().localSeat.load() || !coopBattleAuthority().peerAbsent.load())
-		return true;
-	const std::vector<int> missing = CoopPlayers::missing();
-	return !missing.empty() && std::find(missing.begin(), missing.end(), seat) == missing.end();
+	return seat == coopBattleAuthority().localSeat.load() || CoopPlayers::player(seat).playing();
 }
 
 // Another player of this battle is here.
@@ -18008,7 +18004,7 @@ int busyOwnerSeat()
 
 bool otherOrderRuns()
 {
-	return orderLineInUse() && coopBattleAuthority().hostSim && busyOwnerSeat() > 0;
+	return isCoopBattle() && coopBattleAuthority().hostSim && busyOwnerSeat() > 0;
 }
 
 bool holdHostPress(const char* kind, const Position& pos, int button)
@@ -36213,7 +36209,7 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, int 
 		v.owner = st;
 		v.held = new Surface(RuleInventory::HAND_W * RuleInventory::SLOT_W, RuleInventory::HAND_H * RuleInventory::SLOT_H, 0, 0); // coop: vanilla's _selection size
 		v.ptr = new Cursor(9, 13);
-		v.name = new CoopPlayerText(80, 9, 0, 0);
+		v.name = new CoopPlayerText(160, 9, 0, 0);
 		v.seat = -1; // the new pointer and name take the partner's colour below
 		st->add(v.held); // coop: added first - the arrow and the name stay on top
 		st->add(v.ptr);
@@ -36629,8 +36625,12 @@ static void coopEquipPresencePump(Game* game, SavedBattleGame* save)
 	}
 	for (int seat = 0; seat < 4; ++seat)
 	{
-		if (seat != a.localSeat.load())
+		if (seat == a.localSeat.load())
+			continue;
+		if (live || coopEquipSeatPresent(seat))
 			coopEquipPresenceOverlay(game, st, inv, seat, live && coopEquipSeatPresent(seat));
+		else // also on a screen that a waiting window covers
+			coopEquipPresenceOverlay(game, CoopPresence::g_view[seat].owner, coopEquipScreenInventory(), seat, false);
 	}
 }
 
@@ -38426,6 +38426,13 @@ static const char* coopLeavingForMainMenu(Game* game)
 	return nullptr;
 }
 
+// Nothing is left to do together: a custom battle is over (or has not begun), a campaign has its end, or this machine is on
+// its way to the main menu. Everybody reads the last pages and leaves alone, and nobody waits for a player who is gone.
+static bool coopPlayedToTheEnd(Game* game)
+{
+	return (connectionTCP::session.lobbyMode == 0 && !coopBattleLive(game)) || connectionTCP::campaignEnded() || coopLeavingForMainMenu(game);
+}
+
 // this client's display-only CAMPAIGN DebriefingState on the stack, or null.
 static DebriefingState* coopCampaignDisplayDebrief(Game* game)
 {
@@ -39379,12 +39386,12 @@ void connectionTCP::updateCoopTask()
 
 	// A client that plays while another player is away: its waiting window. A walk or a shot is drawn to its end first, and
 	// that goes on only while the map is the top screen. Between two steps of a walk nothing is queued here, so the action
-	// counts as running until the host has closed it.
+	// counts as running until the host has closed it. Nobody is waited for once everything is played to its end.
 	{
 		const bool mapOnTop = !_game->getStates().empty() && dynamic_cast<BattlescapeState*>(_game->getStates().back());
-		CoopAbsence::pump(_game, g_battleFrozen.load()
+		CoopAbsence::pump(_game, !coopPlayedToTheEnd(_game) && (g_battleFrozen.load()
 			|| (coopQuiescentNow && CoopPump::queueDepth() == 0 && g_coopClientOpenActor.empty()
-				&& !(mapOnTop && CoopGhost::queueDepth() > 0)));
+				&& !(mapOnTop && CoopGhost::queueDepth() > 0))));
 	}
 
 	// The partner is back already: nothing is left to wait for (the window could not be closed any more).
@@ -43370,6 +43377,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 						if (jc.isMember("fuel")) craft->setFuel(jc["fuel"].asInt());
 						if (jc.isMember("damage")) craft->setDamage(jc["damage"].asInt());
 						if (jc.isMember("shield")) craft->setShield(jc["shield"].asInt());
+						if (jc.isMember("lowFuel")) craft->setLowFuel(jc["lowFuel"].asBool());
+						if (jc.isMember("mission")) craft->setMissionComplete(jc["mission"].asBool());
 						// host-simulated rearm progress: each slot's ammo and rearming flag, only while the slot
 						// holds the same weapon as the host's, so a snapshot sent before a weapon change never
 						// lands on the new weapon.
@@ -46249,7 +46258,7 @@ void connectionTCP::oneClientLeft(int seat, unsigned line)
 	SharedEcon::onPeerLeft(seat);
 	_factionFinaleReadySeats.erase(seat);
 	session.onOneClientLeft(seat);
-	if (!session.lobbyClosed || (session.lobbyMode == 0 && !coopBattleLive(_game)) || coopLeavingForMainMenu(_game))
+	if (!session.lobbyClosed || coopPlayedToTheEnd(_game))
 		return;
 	// A battle that has not begun is kept too: the others load it, and the one who is missing gets it on coming back.
 	const CoopBattlePhase phase = coopBattleAuthority().phase.load();

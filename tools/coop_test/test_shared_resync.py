@@ -48,6 +48,7 @@ import geo
 RIFLE = "STR_RIFLE"
 COOP_DLG_CLIENT_RESUME_HOLD = 68
 DEBOUNCE_S = 3.0  # SharedEcon RESYNC_DEBOUNCE_MS: a mismatch must survive this
+SILENT_SKIP = "counts the copies of the world and the requests turned away for exactly one client"
 STREAM_LINE = "[coop-shared] streaming authoritative world to client"
 BUSY_LINE = "[coop-shared] resync request dropped: streamer busy"
 RELEASE_LINE = "restream adopted; released the client hold"

@@ -2956,6 +2956,16 @@ bool craftExistsValidate(Game* game, const Json::Value& payload, Base* base, int
 	return true;
 }
 
+// PATROL: a craft that has to go home (low fuel, mission complete) takes no other order, as its window offers none.
+bool craftPatrolValidate(Game* game, const Json::Value& payload, Base* base, int seat,
+                         int64_t& cost, std::string& failReason)
+{
+	if (!craftExistsValidate(game, payload, base, seat, cost, failReason)) return false;
+	const Craft* craft = resolveOrderCraft(game, payload, base);
+	if (craft->getLowFuel() || craft->getMissionComplete()) { failReason = "craft not ready"; return false; }
+	return true;
+}
+
 void craftReturnApply(Game* game, Json::Value& payload, Base* base, int seat)
 {
 	Craft* craft = resolveOrderCraft(game, payload, base);
@@ -6473,7 +6483,7 @@ void init()
 	registerCmd("craft_launch",   &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_retarget", &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_return",   &craftExistsValidate, &craftReturnApply);
-	registerCmd("craft_patrol",   &craftExistsValidate, &craftPatrolApply);
+	registerCmd("craft_patrol",   &craftPatrolValidate, &craftPatrolApply);
 	// the mind-shield and craft-weapon switches (player-origin from either seat; host-origin from the host's dogfight).
 	registerCmd("fac_disable",          &facDisableValidate,         &facDisableApply);
 	registerCmd("craft_weapon_disable", &craftWeaponDisableValidate, &craftWeaponDisableApply);
