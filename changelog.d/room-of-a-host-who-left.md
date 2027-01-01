@@ -1,1 +1,0 @@
-- Fixed: a public game whose host left in the very moment in which its room was opened stayed in the server list for half a minute, and whoever joined it waited in vain. A player who pressed CANCEL at once while joining no longer keeps a place in the game (#63)
