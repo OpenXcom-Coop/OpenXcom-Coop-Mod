@@ -2490,10 +2490,8 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			const int previousOwner = s->getOwnerPlayerId();
 			s->setOwnerPlayerId(newOwner);
 			s->setCoop(newOwner);
-			// Separate: tell the receiving player about the gift.
-			// SHARED shows no notice.
-			if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
-				&& previousOwner != newOwner && newOwner == connectionTCP::localSeat())
+			// tell the receiving player about the gift, and nobody else
+			if (game && previousOwner != newOwner && newOwner == connectionTCP::localSeat())
 			{
 				game->pushState(new GiftNoticeState(CoopNames::ofSeats(game->getLanguage(), { previousOwner })
 					+ " gifted " + s->getName() + " to you at base " + base->getName()));
