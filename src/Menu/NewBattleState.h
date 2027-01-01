@@ -61,6 +61,7 @@ private:
 	ToggleTextButton *_btnUfoLanded;
 	// hotseat (local pass-and-play): arm the mode + optional reaction fire
 	ToggleTextButton *_btnHotseat, *_btnHotseatReactionFire;
+	ToggleTextButton *_btnReady; // coop: the host's READY, in the place of HOTSEAT
 	TextList *_lstSelect;
 	TextEdit *_btnQuickSearch;
 	std::map<Surface*, bool> _surfaceBackup;
@@ -89,6 +90,10 @@ public:
 	void handle(Action* action) override;
 	/// Resets state.
 	void init() override;
+	/// Shows READY to the host of a co-op battle.
+	void think() override;
+	/// Handler for pressing READY.
+	void btnReadyPress(Action *action);
 	/// Loads New Battle settings.
 	void load(const std::string &filename = "battle");
 	/// Saves New Battle settings.
@@ -108,6 +113,8 @@ public:
 	void btnRandomClick(Action *action);
 	/// Handler for clicking the Equip Craft button.
 	void btnEquipClick(Action *action);
+	/// Everything chosen on this screen for the battle, without the crew: another text after any change.
+	std::string settingsKey() const;
 	/// Called by the host confirmation dialog: lock the craft and open equipment.
 	void confirmEquipCraftLock();
 	/// Handler for changing the Mission combobox.

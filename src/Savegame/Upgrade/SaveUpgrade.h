@@ -56,15 +56,23 @@ namespace SaveUpgrade
 /// The schema a save of the given game mode is written at, and the schema an
 /// upgrade of such a save ends at. The cooperative Separate campaign is one
 /// world at SAVE_SCHEMA_SEPARATE. A PvP campaign (game mode 2 or 3) is one world
-/// at SAVE_SCHEMA_CURRENT. Solo and SHARED saves stay at SAVE_SCHEMA_OTHER_MODES.
+/// at SAVE_SCHEMA_PVP. Solo and SHARED saves stay at SAVE_SCHEMA_OTHER_MODES.
 /// coop is the header "coop" flag, campaignType the header coopCampaignType
 /// (0 Separate, 1 SHARED) and gamemode the body coop_gamemode.
 inline int schemaForMode(bool coop, int campaignType, int gamemode)
 {
 	const bool separateType = coop && campaignType == 0;
 	if (separateType && (gamemode == 2 || gamemode == 3))
-		return CoopSide::isPvpMode(gamemode) ? SAVE_SCHEMA_CURRENT : SAVE_SCHEMA_OTHER_MODES;
+		return CoopSide::isPvpMode(gamemode) ? SAVE_SCHEMA_PVP : SAVE_SCHEMA_OTHER_MODES;
 	return separateType ? SAVE_SCHEMA_SEPARATE : SAVE_SCHEMA_OTHER_MODES;
+}
+
+/// The schema a save with this many players in its list is written at. More than
+/// two get a schema of their own: a build for two players would wait for the third
+/// one forever, and refuses the save instead.
+inline int schemaForSave(bool coop, int campaignType, int gamemode, size_t players)
+{
+	return coop && players > 2 ? SAVE_SCHEMA_MANY_PLAYERS : schemaForMode(coop, campaignType, gamemode);
 }
 
 /// Which schema-1 sub-variant a legacy save is - i.e. WHERE the client world

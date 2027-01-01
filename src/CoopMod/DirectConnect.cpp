@@ -19,6 +19,7 @@
  */
 
 #include "DirectConnect.h"
+#include "CoopLobby.h"
 #include "../Engine/Surface.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "connectionUDP/rendezvous_config.h"
@@ -297,6 +298,13 @@ void DirectConnect::joinTCPGame(Action*)
 
 void DirectConnect::join(bool asked)
 {
+
+	// The name says whose base, soldiers and money something is: no game without one.
+	if (CoopLobby::nameMissing(_game))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_PLAYER_NAME));
+		return;
+	}
 
 	uint16_t hostPort = 0;
 	if (!parsePort(_port->getText(), hostPort))

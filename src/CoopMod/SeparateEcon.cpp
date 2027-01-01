@@ -4,6 +4,8 @@
 #include "SharedEcon.h"
 #include "CoopNet.h"
 #include "CoopSide.h"
+#include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CraftSeats.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
@@ -211,17 +213,18 @@ int seatForPlayerName(const std::string& playerName)
 	return -1;
 }
 
-void reconcileVehicleOwners(Craft* craft)
+void reconcileVehicleOwners(const Base* base, const std::vector<Vehicle*>& vehicles)
 {
-	if (!craft || !craft->getBase()) return;
-	const std::string baseOwner = craft->getBase()->getOwnerPlayerName();
-	for (Vehicle* vehicle : *craft->getVehicles())
+	if (!base) return;
+	const std::string baseOwner = base->getOwnerPlayerName();
+	for (Vehicle* vehicle : vehicles)
 	{
 		if (!vehicle) continue;
 		if (vehicle->getOwnerPlayerName().empty())
 		{
 			// Vehicles from saves predating named ownership belong to the base
-			// owner. This is stable across reconnects, unlike the old seat value.
+			// owner, and so do those a base defence takes out of the stores.
+			// This is stable across reconnects, unlike the old seat value.
 			const std::string legacyOwner = !baseOwner.empty()
 				? baseOwner : connectionTCP::seatName(vehicle->getCoop());
 			vehicle->setOwnerPlayerName(legacyOwner);
@@ -229,6 +232,11 @@ void reconcileVehicleOwners(Craft* craft)
 		const int seat = seatForPlayerName(vehicle->getOwnerPlayerName());
 		if (seat >= 0) vehicle->setCoop(seat);
 	}
+}
+
+void reconcileVehicleOwners(Craft* craft)
+{
+	if (craft) reconcileVehicleOwners(craft->getBase(), *craft->getVehicles());
 }
 }
 
@@ -241,8 +249,12 @@ void synchronizeVehicleOwners(Game* game)
 	}
 	for (Base* base : *save->getBases())
 		if (base)
+		{
 			for (Craft* craft : *base->getCrafts())
 				reconcileVehicleOwners(craft);
+			// a base under attack: also the tanks from its stores
+			reconcileVehicleOwners(base, *base->getVehicles());
+		}
 }
 
 void trimInitialCraftCrews(Game* game)
@@ -483,7 +495,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		{
 			const std::string rule = obj.get("rule", "").asString();
 			const int status = obj.get("status", 0).asInt();
-			const std::string player = game->getCoopMod()->getCurrentClientName();
+			const std::string player = CoopPlayers::name(CoopNet::sender());
 			if (!player.empty() && !rule.empty() && status >= 0 && status <= 2)
 				game->getSavedGame()->getSeparateCampaign().setUfopediaRuleStatus(
 					player, rule, status);
@@ -1003,12 +1015,14 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote)
 	// the soldier's owner; armor comes from that base's stores;
 	// training uses that base's gym and psi lab), and equip their own
 	// soldiers there from that base's stores (soldier_layout).
+	// Everybody may change the order in which the soldiers of a base leave their
+	// craft (soldier_order): it takes nothing from its owner.
 	// Craft weapon rearm stays with the base owner.
 	if (cmd == "buy" || cmd == "craft_equip" || cmd == "craft_assign"
 		|| cmd == "sack" || cmd == "soldier_rename" || cmd == "soldier_armor"
 		|| cmd == "soldier_training" || cmd == "soldier_layout"
 		|| cmd == "soldier_rank" || cmd == "soldier_nationality" || cmd == "soldier_voice"
-		|| cmd == "soldier_gift" || cmd == "soldier_look")
+		|| cmd == "soldier_gift" || cmd == "soldier_look" || cmd == "soldier_order")
 		return true;
 	// A saved equipment template belongs to its player, not to a base: the
 	// command names no base, and no base's owner may refuse it.

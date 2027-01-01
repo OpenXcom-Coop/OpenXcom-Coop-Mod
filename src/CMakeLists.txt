@@ -156,9 +156,14 @@ set(coopmod_src
   CoopMod/SeparateEcon.cpp
   CoopMod/CoopSide.cpp
   CoopMod/CraftSeats.cpp
+  CoopMod/CrewControls.cpp
+  CoopMod/CrewOrder.cpp
   CoopMod/CoopClockRule.cpp
   CoopMod/CoopPlayers.cpp
   CoopMod/CoopNet.cpp
+  CoopMod/CoopLines.cpp
+  CoopMod/CoopStreams.cpp
+  CoopMod/CoopSocket.cpp
   CoopMod/CoopMessages.cpp
   CoopMod/CoopAlienView.cpp
   CoopMod/SeparateResearchModeWarningState.cpp
@@ -168,6 +173,7 @@ set(coopmod_src
   CoopMod/CoopFeedback.cpp
   CoopMod/CoopGeoCursor.cpp
   CoopMod/CoopGeoCursorLayer.cpp
+  CoopMod/CoopLobby.cpp
   CoopMod/CoopSharedStart.cpp
   CoopMod/CoopSiteWatchState.cpp
   CoopMod/CoopPlayerColours.cpp
