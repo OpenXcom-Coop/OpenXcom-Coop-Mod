@@ -106,6 +106,7 @@ def globe():
         row(host, "Carl", "playing")
         closes("question-closes_too", client, under)
 
+        row(host, "Dora", "free")       # a player without a game counts as gone once no real one is there
         row(host, "Carl", "gone")
         wait(lambda: D.stk(client) == under + [WAIT], 5.0)
         D.real_click(client, "Disconnect", 5.0)

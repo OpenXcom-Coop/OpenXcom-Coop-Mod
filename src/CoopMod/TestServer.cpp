@@ -14355,6 +14355,8 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 					: state == "loading" ? CoopPlayerState::Loading : CoopPlayerState::Playing);
 		}
 		CoopPlayersKeeper::setStarted(true);
+		if (state == "playing") // what the host does when a player confirms the world
+			connectionTCP::session.resumeAck = CoopPlayers::allPlaying();
 		resp["seat"] = seat;
 		resp["ok"] = true;
 		return true;
