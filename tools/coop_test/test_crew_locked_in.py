@@ -12,6 +12,7 @@ chosen by the host and parallel turns in the client's options:
                the list names them
   once         another change while they are locked in brings no second window
   opening      the window comes again each time one of the two lists is opened
+  random       both lists and the check leave the random numbers of each machine as they were
   orders       for a number of orders the text names exactly the soldiers that a drawing of the deck finds locked in
   gone         ALTERNATE takes the text away, and the lists open without a window
   layout       with a saved layout for the craft type that begins at the far end, the same order locks nobody in
@@ -143,7 +144,6 @@ class Locks(lists.Lists):
 
     def places(self, gc):
         r = gc.ok({"cmd": "crew_places", "base": BASE, "craft_id": self.craft, "craft_type": SKY})
-        assert r["sameSeed"] is True, ("the check changes the game's random numbers", gc.name)
         return {p["id"]: (p["x"], p["y"], p["z"]) for p in r["places"]}, r["locked"]
 
     def lay_out(self, places):
@@ -196,9 +196,13 @@ def rows_lists(ls):
     ls.both_show(lists.moved(order, out, out - 1))
     expect(ls, f"{mode}, once", want, False)
     for which in (BASE_LIST, CRAFT_LIST):
+        seeds = {gc.name: gc.ok({"cmd": "set_seed", "seed": 12345 + seat})["seed"] for seat, gc in enumerate(ls.w.both)}
         for gc in ls.w.both:
             ls.open(gc, which)
         expect(ls, f"{mode}, opening the {which}", want, True)
+        now = {gc.name: gc.ok({"cmd": "crew_places", "base": BASE, "craft_id": ls.craft, "craft_type": SKY})["seeds"]
+               for gc in ls.w.both}
+        check(f"{mode}, random, the {which}", now == {name: [seed, seed] for name, seed in seeds.items()}, (seeds, now))
     return True
 
 
