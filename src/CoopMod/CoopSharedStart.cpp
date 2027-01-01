@@ -235,11 +235,12 @@ bool firstMonthInSession(Game *game)
 bool holdFinishedWorld(Game *game)
 {
 	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
-	if (!coop || !connectionTCP::getServerOwner() || !coop->isSharedCampaign()
-		|| (g_earlyWorldAt.empty() && !connectionTCP::coopWorldStreamBusy()))
-	{
+	if (!coop || !connectionTCP::getServerOwner() || !coop->isSharedCampaign())
 		return false;
-	}
+	// whoever watched until now waits for the finished world: BEGIN shows when the last player has loaded it
+	CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
+	if (g_earlyWorldAt.empty() && !connectionTCP::coopWorldStreamBusy())
+		return false;
 	g_finishedWorldHeld = true;
 	Log(LOG_INFO) << "[coop-shared] the finished world waits until the second player has adopted the world from START"
 		" CAMPAIGN (adopted=" << g_earlyWorldAt.empty() << " streamerBusy=" << connectionTCP::coopWorldStreamBusy() << ")";
@@ -265,9 +266,24 @@ bool earlyWorldAckSuperseded(bool adoptedWorld)
 {
 	if (!adoptedWorld || !g_earlyWorldAt.has(CoopNet::sender()) || !connectionTCP::getServerOwner())
 		return false;
-	g_earlyWorldAt.remove(CoopNet::sender());
+	const int seat = CoopNet::sender();
+	g_earlyWorldAt.remove(seat);
 	if (!g_finishedWorldHeld)
+	{
+		// Somebody else still loads or is away: this player watches the host at once. The release for everybody comes
+		// when the last one is here, and a player who watches already ignores it.
+		for (int other : CoopPlayers::clients())
+		{
+			if (other == seat || CoopPlayers::player(other).playing())
+				continue;
+			Json::Value begun;
+			begun["state"] = "campaign_begun";
+			CoopNet::sendTo(seat, begun);
+			Log(LOG_INFO) << "[coop-shared] seat " << seat << " watches the first base being placed, others still load";
+			break;
+		}
 		return false;
+	}
 	Log(LOG_INFO) << "[coop-shared] the world from START CAMPAIGN adopted after the base was named; the finished world"
 		" follows";
 	return true;

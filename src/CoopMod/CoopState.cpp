@@ -905,6 +905,10 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 			if (cs && cs->getStateCode() == COOP_DLG_MAP_FILE_MISSING)
 				why = cs->getTitleText();
 		}
+		// or because another player's game misses one, which this player has had no chance to read yet
+		const std::string calledOff = coopTakeCalledOffText();
+		if (!calledOff.empty())
+			why = calledOff;
 		if (!why.empty())
 			makeRoomForReason(_txtTitle);
 		_txtTitle->setText(why.empty() ? "Server connection lost" : "Server connection lost.\n\n" + why);

@@ -4,8 +4,8 @@ One SHARED campaign with the mod Coop_GeoEvent_Test.
   start_deal   the eight starting soldiers are dealt to all players, as evenly as it goes, the same on every machine.
   event        an event brings two soldiers: each belongs to a player, the same one on every machine.
   gift         player 2 gives a soldier to player 3 while the host and player 4 look at their Sell screens: the soldier
-               belongs to player 3 on every machine. Nobody but player 3 may have a window about it, and the Sell
-               screens stay.
+               belongs to player 3 on every machine. Player 3 reads who gave which soldier, nobody else gets a window,
+               and the Sell screens stay.
   wrong_owner  player 4's machine has a wrong owner for one soldier: that machine asks for a repair and gets it. Players 2
                and 3, both with the Sell screen open, keep their screen and their amounts. They ask for nothing.
 
@@ -61,9 +61,13 @@ def row_gift(r, p):
     ok = until(lambda: all(soldiers(gc)[sid][0] == receiver for gc in p.all))
     time.sleep(STAY_S)  # a window on another machine would open now
     stacks = {n: stack(p.seat(n)) for n in seats(p)}
-    windows = [n for n in stacks if "GiftNoticeState" in stacks[n]]
-    r.check("gift", ok and windows in ([], [receiver]) and all(stacks[n][-1] == "SellState" for n in lookers),
-            {"soldier": sid, "owners": [soldiers(gc)[sid][0] for gc in p.all], "window at seats": windows, "stacks": stacks})
+    windows = {n: p.seat(n).ok({"cmd": "get_notices"})["messages"] for n in seats(p)}
+    told = [n for n in windows if windows[n]]
+    named = len(windows[receiver]) == 1 and all(x in windows[receiver][0] for x in (p.names[giver], soldiers(p.host)[sid][1]))
+    r.check("gift", ok and told == [receiver] and named and all(stacks[n][-1] == "SellState" for n in lookers),
+            {"soldier": sid, "owners": [soldiers(gc)[sid][0] for gc in p.all], "windows": windows, "stacks": stacks})
+    for n in told:
+        p.seat(n).ok({"cmd": "dismiss_notice"})
     p.each({"cmd": "close_screens"}, seats=lookers)
     p.wait_globe()
 

@@ -763,6 +763,11 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 					Log(LOG_INFO) << "[coop] base defence: the partner chose skip";
 					g_baseDefense.window->coopSkipped();
 					g_baseDefense.view.skipped = true;
+					// the other alien players' windows get their OK too
+					const Json::Value result = baseDefenseMessage("base_defense_shots", g_baseDefense.view, false);
+					for (int seat : CoopPlayers::clients())
+						if (seat != CoopNet::sender())
+							CoopNet::sendTo(seat, result);
 				}
 			}
 		}

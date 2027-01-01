@@ -64,6 +64,7 @@
 #include "../Engine/Logger.h"
 #include "../Engine/Options.h"
 #include "../Engine/State.h"
+#include "../Menu/ErrorMessageState.h" // (test-only): names_window
 #include "../Menu/PauseState.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Geoscape/Globe.h" // globe_point
@@ -14372,6 +14373,7 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 	}
 	// names_window {names, code, value[, left][, loading]}: opens the co-op window @a code as it waits for these players.
 	// names_window {names, title, question}: opens the vote window with these voters.
+	// names_window {names, error}: opens the error window of the base screens with the text @a error about these players.
 	// names_window {players: [{seat, name, state}], seat, code}: the window finds the names itself, in this table of players
 	// as the client at @a seat has it.
 	// names_window {close}: the game's own names again, and the window is gone.
@@ -14394,6 +14396,11 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 		else if (req.isMember("title"))
 			_game->pushState(new VoteMenu(1, "harness", req["title"].asString(), req["question"].asString(),
 				(int)names.size(), (int)names.size(), names, 60000));
+		else if (req.isMember("error"))
+			_game->pushState(new ErrorMessageState(_game->getLanguage()->getString(req["error"].asString())
+				.arg(CoopNames::list(_game->getLanguage(), names)), _game->getStates().back()->getPalette(),
+				_game->getMod()->getInterface("transferMenu")->getElement("errorMessage")->color, "BACK13.SCR",
+				_game->getMod()->getInterface("transferMenu")->getElement("errorPalette")->color));
 		resp["ok"] = true;
 		return true;
 	}
@@ -16624,23 +16631,32 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 		resp["ok"] = true;
 		return true;
 	}
-	if (cmd == "chat_say" || cmd == "chat_lines")
+	if (cmd == "chat_lines" || cmd == "chat_open")
 	{
-		// chat_say {text}: this player's line, as after RETURN in the chat window. Both answer with the lines of this machine.
+		// chat_open {on}: the chat window. Both answer with the lines of this machine, each with the seat of its writer, and
+		// with the place of each line in the open window ("drawn"). To write a line: chat_say.
 		ChatMenu* chat = _game->getCoopMod()->getChatMenu();
 		if (!chat)
 		{
 			resp["error"] = "no chat on this machine";
 			return true;
 		}
-		if (cmd == "chat_say")
-			chat->say(req["text"].asString());
+		if (cmd == "chat_open")
+			chat->setActive(req.get("on", true).asBool());
+		for (const auto& drawn : chat->getDrawnLines())
+		{
+			Json::Value line;
+			line["y"] = drawn.first;
+			line["h"] = drawn.second;
+			resp["drawn"].append(line);
+		}
 		resp["lines"] = Json::arrayValue;
 		for (const ChatMessage& line : chat->getMessages())
 		{
 			Json::Value shown;
 			shown["player"] = line.player;
 			shown["text"] = line.text;
+			shown["seat"] = line.seat; // -1 = the game itself
 			resp["lines"].append(shown);
 		}
 		resp["ok"] = true;

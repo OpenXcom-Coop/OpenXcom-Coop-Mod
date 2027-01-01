@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 
 #include <json/json.h>
 
@@ -70,6 +71,16 @@ void drainApplyQueue();
 
 /// Highest seq successfully applied this battle (0 = none yet).
 std::uint32_t lastSeqApplied();
+
+/// CLIENT: this machine has loaded a copy of the battle that contains every event up to @a seq. They are thrown away here, and
+/// the next one is @a seq + 1. 0 = the copy is from before the first event.
+void startAfter(std::uint32_t seq);
+/// CLIENT: what waits behind event @a seq of this battle.
+std::deque<Json::Value> waitingAfter(std::uint32_t seq);
+/// CLIENT: what waits of the battle after this one, which another player has begun already.
+std::deque<Json::Value> waitingForNextBattle();
+/// CLIENT: puts back what was taken out before a reset().
+void keepWaiting(std::deque<Json::Value>&& events);
 
 /// Number of envelopes currently queued (applied + gap-blocked entries not
 /// yet consumed).
