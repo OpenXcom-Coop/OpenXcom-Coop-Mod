@@ -845,8 +845,8 @@ class connectionTCP
 	bool coopDebriefClientFinish(DebriefingState* db);
 	void coopDebriefHostSend(DebriefingState* db);
 	/// The debriefing is up (DebriefingState::init(), coopDebriefClientFinish()): the alien player of a PvP battle
-	/// that X-COM left reads so. No-op otherwise.
-	void coopTellXcomRetreated();
+	/// that X-COM left reads so, and X-COM's players that the aliens surrendered. No-op otherwise.
+	void coopTellBattleGivenUp();
 	// HOST - a one-world Separate battle's end, before its result and world go out: unique soldier ids, and the
 	// battle copy of the partner's soldier an older mid-battle save holds is removed.
 	void coopSeparateBattleEndRoster(DebriefingState* db);
@@ -953,6 +953,8 @@ class connectionTCP
 	static bool _enable_xcom_equipment_aliens_pvp;
 
 	static bool _unbalanced_craft_soldiers_limit;
+	// client: the host starts battles with traditional turns (the host itself asks coopSessionTurnModeFromOptions())
+	static bool _traditional_turns;
 
 	int walk_end_unit_id = -1;
 

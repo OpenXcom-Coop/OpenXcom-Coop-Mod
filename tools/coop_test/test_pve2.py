@@ -17,7 +17,7 @@ Rows:
       alien player-side (faction 0, original 0), SEAT1_IDS on coop 1 and SEAT0_IDS on coop 0; every X-COM soldier
       AI-side (faction 1, original 1, coop -1); no AI module on a player-side unit; the re-skin (type TYPE_BY_ID, a
       blank name, no id offset); the X-COM soldiers' wound rule follows Alien Bleeding (off / on / off) on both
-      machines.
+      machines; both players' briefings tell the aliens' orders, not X-COM's.
   client_orders  the client walks its own alien C1 (one intent context); its order for the host's alien H1 is denied
       not_your_unit.
   host_ui_walk  the host walks its own alien H1 through its UI (one TAB, the TAB cycle lands only on seat-0 aliens, one
@@ -74,6 +74,7 @@ N_ALIVE = 5                       # the players' live units at the ending (the x
 EXPECT_ENDING = {"reason": "aliensDown", "aborted": False, "inExitArea": N_ALIVE, "verdicts": [(0, "win"), (1, "win")],
              "tally": {"liveAliens": 0, "liveSoldiers": N_ALIVE, "inExit": 0}}
 OPT = "alienBleeding"
+ORDERS = "You command the aliens. Stop the X-COM squad."    # the aliens' briefing
 STEP_S = 30                       # each staging / order / ending step's bound (measured: <= 6.9 s)
 BOOT_S = 60                       # each briefing wait and the stable settle (measured: <= 1.6 s)
 OPTION_S = 10                     # each swapped_start-bleed phase (measured: 0.1 s)
@@ -87,6 +88,7 @@ N_OPENING = "PvE2 opening"           # the host's opening line (the settle passe
 ROWS = (("swapped_start",
          ("swapped_start-accept", "swapped_start-mode", "swapped_start-auth", "swapped_start-factions",
           "swapped_start-seats", "swapped_start-ai", "swapped_start-reskin", "swapped_start-bleed",
+          "swapped_start-briefing",
                 "swapped_start-common")),
         ("client_orders", ("client_orders-own", "client_orders-other", "client_orders-common")),
         ("host_ui_walk", ("host_ui_walk-sel", "host_ui_walk-walk", "host_ui_walk-common")),
@@ -200,6 +202,8 @@ def bring_up(host, client):
                        "host": grep(host, N_REFUSE_RX)}
             miss("boot", f"step 5: {gc.name} BriefingState {ok} after {secs} s; refusal {json.dumps(refusal)}", m)
     boot["briefingS"] = round(time.time() - t_ok, 2)
+    boot["briefings"] = {gc.name: " ".join(w["text"] for w in gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
+                                           if w.get("visible") and w.get("text")) for gc in m}
     guarded("boot", lambda: host.ok({"cmd": "click_widget", "match": "ok"}), m)   # step 6
     guarded("boot", lambda: session.dismiss_client_briefing(client), m)
     buf = io.StringIO()
@@ -284,6 +288,9 @@ def row_swapped_start(host, client, boot, crash0):
                       f"phases off (value, reached, secs, option_values host/client, X-COM woundable off) "
                       f"{bad_b} (want each within {OPTION_S} s, every X-COM woundable == the value on both); "
                       f"error {bl.get('error')}"),
+        "swapped_start-briefing": (
+            all(ORDERS in text for text in boot["briefings"].values()),
+            f"briefings {boot['briefings']} (want {ORDERS!r} in both)"),
         "swapped_start-common": common(host, client, crash0)}
     ev = {"split": grep(host, N_SPLIT), "equip": boot["equip"], "briefingS": boot["briefingS"], "settle": boot["settle"],
           "pinned": boot["pinned"], "xcom": {i: {"host": f(th, i, "name", "type", "_name", "rawName", "hasAI"),

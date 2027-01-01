@@ -1,6 +1,7 @@
 """A custom battle with three players on the X-COM side, everybody at the same time (parallel turns).
 
-  who       every machine knows its own seat, the soldiers of every seat and the names of all players
+  who       every machine knows its own seat, the soldiers of every seat and the names of all players. A click on the soldier of
+            another player says whose soldier it is
   round 1-3 every player walks one soldier, the copies are equal after each walk. END TURN counts 1/3 and 2/3 on every
             screen, whoever presses first, and the third press ends the turn
   give      player 2 gives a soldier to player 3: the menu offers the host and player 3, only player 3 gets the window
@@ -36,6 +37,33 @@ def who(p, c):
         c.want(f"seat {seat}: names", [x.get("name") for x in p.seats(seat)["seats"][:len(p.all)]], [p.names[s] for s in PB.seats_of(p)])
     for seat in PB.seats_of(p)[1:]:
         c.want(f"seat {seat} has soldiers of its own", len(PB.soldiers(p.host, seat)), 2)
+    if len(p.all) > 2:
+        whose(p, c)
+
+
+def whose(p, c):
+    """Every player clicks on a soldier of the next one."""
+    homes = {}
+    for seat in PB.seats_of(p):
+        uid = PB.soldiers(p.host, seat)[0]
+        homes[uid] = PB.pos(p.host, uid)
+        PB.stage(p, uid, seat)
+    for seat in PB.seats_of(p):
+        other = (seat + 1) % len(p.all)
+        x, y, z = PB.LANES[other][0]
+        text = f"{p.names[other]}'s soldier"
+        gc = p.seat(seat)
+        gc.ok({"cmd": "battle_camera_center", "x": x, "y": y, "z": z})
+        time.sleep(0.2)
+        r = gc.cmd({"cmd": "map_tile_click", "x": x, "y": y, "z": z})
+        assert r.get("clicked"), f"seat {seat}: the click on {(x, y, z)}: {r}"
+        try:
+            gc.wait_for(text, lambda: battle_state(gc).get("coopWaitText") == text or None, timeout=4, interval=0.1)
+        except Exception:
+            pass
+        c.want(f"seat {seat} clicks on a soldier of seat {other} and reads", battle_state(gc).get("coopWaitText"), text)
+    for uid, home in homes.items():
+        PB.send_back(p, uid, home)
 
 
 def one_round(p, c, first):
@@ -111,6 +139,9 @@ def waiting(p):
         uids = {s: PB.soldiers(p.host, s)[0] for s in PB.seats_of(p)}
         homes = {s: PB.pos(p.host, u) for s, u in uids.items()}
         dest = {s: PB.stage(p, u, s) for s, u in uids.items()}
+        p.wait_battle_idle()
+        for s in uids:      # a client shows the end of its last walk until the new place has reached it
+            p.wait_all(f"unit {uids[s]} at the start of its lane", lambda gc, s=s: PB.pos(gc, uids[s]) == PB.LANES[s][0], timeout=10)
         t0, done = time.time(), {}
         for s in reversed(sorted(uids)):
             PB.order_walk(p, s, uids[s], dest[s])

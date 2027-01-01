@@ -26,6 +26,7 @@ namespace OpenXcom
 {
 
 class Base;
+class CoopPlayerText;
 class Craft;
 class Game;
 class Soldier;
@@ -38,6 +39,8 @@ class ToggleTextButton;
  * What a list with the soldiers of all players has besides the plain list: the buttons ALTERNATE, SEQUENCE and MY SOLDIERS
  * ONLY in a row under it, and the look of another player's soldier. The base's and the craft's soldier list have one each.
  * As long as nobody else has soldiers at the base, the buttons are gone and the list has its full height.
+ * With traditional turns a red text above the buttons names the soldiers who are locked in their craft. A window names
+ * them too, when the list opens and when a change of the order locks somebody in.
  */
 class CrewControls
 {
@@ -45,14 +48,20 @@ private:
 	TextButton *_btnAlternate, *_btnSequence;
 	ToggleTextButton *_btnOwnOnly;
 	TextList *_list;
+	CoopPlayerText *_txtLocked;
 	int _fullHeight;
+	bool _locked, _announce;
+	std::vector<std::string> _names;
 public:
 	CrewControls();
 	/// Adds the buttons to a screen, before it centers its surfaces.
 	void create(State *state, TextList *list, const std::string &category, ActionHandler alternate, ActionHandler sequence,
 		ActionHandler ownOnly);
-	/// Shows the buttons this list needs now and leaves room for them. @a active: the list shows the base's soldiers.
-	void update(Game *game, Base *base, bool active);
+	/// Shows the buttons and the text this list needs now and leaves room for them. @a craft: the craft whose list it is,
+	/// null for the base's. @a active: the list shows the base's soldiers.
+	void update(Game *game, State *state, Base *base, const Craft *craft, bool active);
+	/// Opens the window with the soldiers who are locked in, once for each time update() has found the first of them.
+	void think(Game *game, State *state);
 	/// MY SOLDIERS ONLY was pressed.
 	void ownOnlyClick();
 	/// Gives a row of the list the look of another player's soldier. @a aboard: the soldier is in this craft, or in any.

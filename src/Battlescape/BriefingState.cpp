@@ -248,8 +248,10 @@ BriefingState::BriefingState(Craft *craft, Base *base, bool infoOnly, BriefingDa
 	}
 	_txtBriefing->setWordWrap(true);
 	_txtBriefing->setText(tr(desc));
-	// coop: the texts of the missions are X-COM's orders; a PvP battle's alien player reads its own side and goal
-	if (!customBriefing && !isPreview && connectionTCP::getCoopStatic() && CoopSide::thisMachinePlaysAliens(_game->getSavedGame()))
+	// coop: the texts of the missions are X-COM's orders; a player on the aliens reads its own side and goal, also when
+	// every player is on the aliens
+	if (!customBriefing && !isPreview && connectionTCP::getCoopStatic()
+		&& CoopSide::mySide(_game->getSavedGame()) == CoopSide::Side::Aliens)
 	{
 		_txtBriefing->setText(tr("STR_COOP_ALIEN_BRIEFING"));
 	}

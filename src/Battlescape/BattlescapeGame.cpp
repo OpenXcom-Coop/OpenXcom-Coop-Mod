@@ -61,6 +61,7 @@
 #include "../fmath.h"
 #include "../CoopMod/CoopArbiter.h"
 #include "../CoopMod/BattleAuthority.h"
+#include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/CoopBattleUi.h"
 #include "../CoopMod/CoopFog.h"
 #include "../CoopMod/CoopSideTransition.h"
@@ -2703,6 +2704,7 @@ void BattlescapeGame::spawnNewUnit(BattleActionAttack attack, Position position)
 				faction = FACTION_HOSTILE;
 				break;
 		}
+		faction = coopSpawnFaction(faction); // coop: the factions change places when every player plays the aliens
 	}
 
 	if (_save->isPreview() && faction != FACTION_PLAYER)
@@ -2774,6 +2776,8 @@ void BattlescapeGame::spawnNewUnit(BattleActionAttack attack, Position position)
 
 		getTileEngine()->applyGravity(newUnit->getTile());
 		getTileEngine()->calculateFOV(newUnit->getPosition());  //happens fairly rarely, so do a full recalc for units in range to handle the potential unit visible cache issues.
+		if (isCoopBattle() && coopBattleAuthority().hostSim)
+			coopStampSpawnedUnitSeat(newUnit, owner); // coop: the player whose unit used the item
 		coopCueSpawn(newUnit, "item", nullptr);
 	}
 	else

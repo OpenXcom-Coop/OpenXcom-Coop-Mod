@@ -26,6 +26,7 @@
 #include "CoopState.h"
 #include "CoopLobby.h"
 #include "CoopConnectFailure.h"
+#include "CoopSide.h"
 #include "../Mod/ExtraSprites.h"
 #include "../Engine/Surface.h"
 #include "Profile.h"
@@ -673,7 +674,7 @@ void HostMenu::hostTCPGame(Action* action)
 	const bool coopKeepPvpMode = coopCampaignMode == 2 || coopCampaignMode == 3;
 	if (coopKeepPvpMode)
 	{
-		connectionTCP::_coopGamemode = coopCampaignMode;
+		CoopSide::setSession(coopCampaignMode, _game->getSavedGame()->getWorldSides());
 	}
 	// coop: as #181 does, also keep the loaded mode for a saved Custom Battle co-op resume.
 	if (!(coopKeepPvpMode || connectionTCP::session.customBattleResumePending))
