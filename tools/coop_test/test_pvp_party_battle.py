@@ -25,7 +25,6 @@ Exit 0 only when every cell passes, else 1.
 Run:  py -3 tools/coop_test/test_pvp_party_battle.py [host_xcom] [host_aliens]   (default: both)
 """
 
-import json
 import os
 import re
 import sys
@@ -37,6 +36,7 @@ import battle_end_helpers as BES  # noqa: E402
 import pvp_party as PP  # noqa: E402
 import session  # noqa: E402
 import test_shared_page3 as P3  # noqa: E402
+from pvp_party import RESULTS, cell, evidence  # noqa: E402
 from test_pvp_host_aliens_battle_saves import kill_aliens  # noqa: E402
 
 GAMES = 3
@@ -58,16 +58,6 @@ alienDeployments:
       {EVENT}: 100
 """
 FLY_S, PAGE_S, QUIET_S = 120, 60, 2
-RESULTS = {}
-
-
-def cell(row, name, bad, good):
-    print(f"{'FAIL' if bad else 'PASS'} {row}.{name}: {'; '.join(bad) if bad else good}", flush=True)
-    RESULTS[f"{row}.{name}"] = not bad
-
-
-def evidence(row, **what):
-    print(f"EVIDENCE {row}: {json.dumps(what, sort_keys=True, default=str)[:3000]}", flush=True)
 
 
 def crew(p, owner, owners):
@@ -109,18 +99,20 @@ def fly(p, owner):
     return asked()
 
 
-def fight(p, row, crewed):
-    """The battle from its briefing to everybody's debriefing."""
+def fight(p, row, crewed, between=None):
+    """The battle from its briefing to everybody's debriefing. between() is called before X-COM wins."""
     p.enter_battle()
     want, bad = {sid: seat for sid, seat in crewed.items()}, []
-    alien = next((s for s in p.aliens if p.has_seat(s)), None)
     for s in PP.seats(p):
         units = session.battle_state(p.seat(s))["units"]
         got = {u["soldierId"]: u["coop"] for u in units if u.get("faction") == 0 and not u.get("isOut")}
         bad += [] if got == want else [f"seat {s} says the soldiers belong to {got}, want {want}"]
         aliens = sorted({u["coop"] for u in units if u.get("faction") == 1})
-        bad += [] if alien is None or aliens == [alien] else [f"seat {s} says the aliens belong to {aliens}, want {alien}"]
-    cell(row, "sides", bad, f"soldiers {want}, aliens on seat {alien}, on every machine")
+        bad += [] if not p.aliens or aliens == sorted(p.aliens) else [
+            f"seat {s} says the aliens belong to {aliens}, want {sorted(p.aliens)}"]
+    cell(row, "sides", bad, f"soldiers {want}, aliens on seats {sorted(p.aliens)}, on every machine")
+    if between:
+        between()
     killed = kill_aliens(p.host, p.seat(1))
     for s in sorted(set(crewed.values())):
         p.seat(s).ok({"cmd": "battle_action", "action": "end_turn_button"})
@@ -136,7 +128,7 @@ def page_and_sale(p, row, crewed):
     evidence(f"{row}.page", **{str(s): {k: d.get(k) for k in ("displayOnly", "page", "sellVisible", "recovered")}
                                for s, d in pages.items()})
     bad = [f"seat {s} was there and has no SELL" for s in fought if pages[s].get("sellVisible") is not True]
-    bad += [f"seat {s} plays the aliens and has SELL" for s in p.aliens if p.has_seat(s) and pages[s].get("sellVisible")]
+    bad += [f"seat {s} plays the aliens and has SELL" for s in p.aliens if pages[s].get("sellVisible")]
     bad += [] if pages[0].get("recovered") else ["control: nothing was recovered"]
     cell(row, "page", bad, f"SELL for seats {fought}, none for the aliens")
     seller, before = p.seat(fought[-1]), PP.wallets(p.host)
@@ -213,7 +205,6 @@ def main():
         with tempfile.TemporaryDirectory(prefix="oxc_pvp_battle_") as root, \
                 party.Party(f"pvp_battle_{campaign}", players=GAMES,
                             mods=[PP.make_mod(root, EVENT_RULES)] if campaign == "host_aliens" else []) as p:
-            p.aliens = aliens
             try:
                 PP.start(p, aliens)
                 for row, owner, owners, cells in rows:
