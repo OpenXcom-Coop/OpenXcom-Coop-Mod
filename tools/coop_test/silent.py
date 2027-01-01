@@ -253,6 +253,10 @@ class Autopilot:
                 self._speed_set[gc.name] = time.monotonic()
                 what = None if last else "speed"
         elif top == "Profile":
+            # A custom battle: the lobby comes under this window with the host's next message. An OK before that leads to the
+            # main menu, and the main menu ends the connection.
+            if stack[-2:-1] == ["MainMenuState"]:
+                return None
             gc._cmd({"cmd": "profile_ok", "top": True})
             what = "join window closed"
         elif top == "LobbyMenu":
