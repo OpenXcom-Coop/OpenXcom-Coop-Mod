@@ -2825,6 +2825,19 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 		}
 	}
+	else if (cmd == "finish_new_base")
+	{
+		// A new base whose player is at its name or at its lift already: gives it the name <name> and the lift at <liftX>,<liftY>.
+		if (BaseNameState* nameState = findState<BaseNameState>(_game))
+			nameState->setNameAndConfirm(req.get("name", "New Base").asString());
+		PlaceLiftState* lift = findState<PlaceLiftState>(_game);
+		if (!lift)
+			resp["error"] = "no PlaceLiftState";
+		else if (lift->harnessPlaceLift(req.get("liftX", 2).asInt(), req.get("liftY", 2).asInt()))
+			resp["ok"] = true;
+		else
+			resp["error"] = "no access lift available";
+	}
 	else if (cmd == "shared_cmd")
 	{
 		// Submit an arbitrary shared_cmd through the protocol (used to
@@ -17543,6 +17556,16 @@ std::string TestServer::execute(const std::string& line)
 						// the exact string the geoscape UI would show (shared code
 						// path -> host and client must match)
 						jc["displayStatus"] = c->getDisplayStatus(_game->getLanguage());
+						Json::Value vehicles(Json::arrayValue); // the tanks aboard, each with its player
+						for (const Vehicle* vehicle : *c->getVehicles())
+						{
+							Json::Value row(Json::arrayValue);
+							row.append(vehicle->getRules()->getType());
+							row.append(vehicle->getCoop());
+							row.append(vehicle->getOwnerPlayerName());
+							vehicles.append(row);
+						}
+						jc["vehicles"] = vehicles;
 						crafts.append(jc);
 					}
 					jb["crafts"] = crafts;
