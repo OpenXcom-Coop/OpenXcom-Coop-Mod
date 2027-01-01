@@ -10,14 +10,19 @@ The test itself does not change. In way 2 the harness renames the seats in every
 last one change places, so the test still reads and names its client as seat 1. In saves, logs and reports the client has
 the last seat, there a test uses harness.CLIENT_SEAT. The harness lets the silent players in when the test's client joins, closes the join
 windows that the test does not know, and at the end of the test compares their worlds, or their battles, with the host's.
-A silent player closes every window that would hold up the others, places its first base in a Separate campaign, presses
+A test that changes a unit, a world or an option with the same command on both of its machines has changed it on the
+silent ones too: the harness passes such a command on (see NOT_MIRRORED). A silent game has the mods and the options of the
+test's client. A silent player closes every window that would hold up the others, places its first base in a Separate campaign, presses
 READY and END TURN when the others wait for it, and votes YES. It gives no order.
 
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
     SILENT_SKIP = "counts the players in the lobby"         # both ways
     SILENT_SKIP = {2: "loads a save in which the client is player 2"}
 """
+import json
 import os
+import re
+import shutil
 import sys
 import threading
 import time
@@ -33,6 +38,15 @@ FASTEST = 5                 # the slowest speed counts, so the silent players le
 START_COMMANDS = ("lobby_action", "lobby_ready", "lobby_start_campaign", "lobby_resume_campaign")
 WINDOW_COMMANDS = ("profile_ok", "dismiss_popup", "click_widget", "inject_input", "lobby_state")
 JOIN_S = 90
+# A command that the test gives to both its machines, word for word, goes to the silent ones too, except what only reads and
+# what presses a button: the silent players close their own windows.
+NOT_MIRRORED = re.compile(
+    r"^(get_|get$|list_|find_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|server_list|"
+    r"inject_input|dismiss_popup|profile_ok|press_|disconnect_to_menu|quit|place_first_base|battle_inventory|battle_ui|battle_items$|"
+    r"battle_end_turn|hold_|stall_|report_|hash_|event_log|display_rules|equip_layouts|geo_events|soldier_layouts|soldier_record|"
+    r"incoming_transfers|option_values|save_markers|month_report|base_report|research_check|craft_loadout)"
+    r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_ok|_pos)$")
+MIRROR_S = 20
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
 SEAT_FIELDS = frozenset((
@@ -205,6 +219,10 @@ class SilentPlayers:
         self.busy = False
         self.joined = 0             # how often the silent players came into a session
         self.compared = 0
+        self.errors = []            # what the silent players found, apart from the test's own result
+        self.mods = None            # the mods of the silent games
+        self.given = {}             # {(machine, command): when}, for the commands that both machines get
+        self.mirrored = {}          # {command name: how often}
 
     # ---- called by the harness for every command and every end of a game -------------------------------------------
 
@@ -227,7 +245,10 @@ class SilentPlayers:
             self.waiting = (gc, dict(obj))
 
     def after(self, gc, obj):
-        """Way 1: as soon as the test has closed the join windows of the host and of its own client."""
+        """A command for both machines goes to the silent ones too. Way 1: the silent players come in as soon as the test
+        has closed the join windows of the host and of its own client."""
+        if self.joined and not self.busy and not self.waiting:
+            self._mirror(gc, obj)
         if self.busy or not self.waiting or WAY != 1 or obj.get("cmd") not in WINDOW_COMMANDS:
             return
         host, client = self._host_of(self.waiting[1]), self.waiting[0]
@@ -238,13 +259,37 @@ class SilentPlayers:
         if ready:
             self._come_in()
 
+    def _mirror(self, gc, obj):
+        name = str(obj.get("cmd"))
+        pair = (self.host, self.client)
+        if gc not in pair or NOT_MIRRORED.search(name):
+            return
+        text, now = json.dumps(obj, sort_keys=True), time.monotonic()
+        other = pair[1] if gc is pair[0] else pair[0]
+        if now - self.given.pop((other.name, text), -MIRROR_S) >= MIRROR_S:
+            self.given[gc.name, text] = now
+            return
+        for m in self.pilot.games:
+            if m.sock is None:
+                continue
+            with _Busy(self), self.pilot.lock:
+                answer = m._cmd(renamed_command(obj) if CLIENT_SEAT != 1 else obj)
+            if not answer.get("ok"):
+                print("[silent] %s refused %s: %s" % (m.name, text[:200], str(answer.get("error"))[:200]), flush=True)
+        self.mirrored[name] = self.mirrored.get(name, 0) + 1
+
     def before_end(self, gc):
-        """The test ends or kills one of its games."""
+        """The test ends one of its games. (A game that it kills in the middle of something is not compared.)"""
         if self.busy or gc in self.pilot.games or not self.pilot.games:
+            return
+        if self.host.sock is None or self.client.sock is None:
             return
         if gc is self.host or gc is getattr(self, "client", None):
             if sys.exc_info()[0] is None:
-                self.compare()
+                try:
+                    self.compare()
+                except Exception as e:  # noqa: BLE001
+                    self.errors.append("%s: %s" % (type(e).__name__, str(e)[:1500]))
 
     # ---- coming in --------------------------------------------------------------------------------------------------
 
@@ -255,6 +300,17 @@ class SilentPlayers:
                 return gc
         return None
 
+    def _mods_of(self, gc):
+        folder = os.path.join(gc.user_dir or "", "mods")
+        return sorted(os.listdir(folder)) if gc.user_dir and os.path.isdir(folder) else []
+
+    def _end_games(self):
+        """The next pair of the test has other mods: new silent games for it."""
+        with self.pilot.lock:
+            games, self.pilot.games[:] = list(self.pilot.games), []
+        for gc in games:
+            gc.shutdown()
+
     def _in_lobby(self, gc):
         ls = gc._cmd({"cmd": "lobby_state"})
         return ls.get("lobbyOpen") and len([p for p in ls.get("players") or [] if str(p).strip()]) >= 2
@@ -262,14 +318,21 @@ class SilentPlayers:
     def _spawn(self):
         from harness import GameClient, make_user_dir
         for i in range(COUNT):
-            gc = GameClient("silent%d" % (i + 1), 0, make_user_dir("silent_%d" % (i + 1)))
+            folder = make_user_dir("silent_%d" % (i + 1))
+            like = self.client.user_dir
+            if like and os.path.isdir(os.path.join(like, "mods")):
+                shutil.copytree(os.path.join(like, "mods"), os.path.join(folder, "mods"), dirs_exist_ok=True)
+            if like and os.path.isfile(os.path.join(like, "options.cfg")):
+                shutil.copy2(os.path.join(like, "options.cfg"), os.path.join(folder, "options.cfg"))
+            gc = GameClient("silent%d" % (i + 1), 0, folder)
             gc.silent = True
             gc.spawn()
             self.pilot.take(gc)
         for gc in self.pilot.games:
             gc.connect(timeout=120)
             gc.wait_for("the main menu", lambda gc=gc: "MainMenuState" in states(gc) or None, timeout=120)
-        self.pilot.run()
+        if self.joined == 0:
+            self.pilot.run()
 
     def _come_in(self):
         client, join = self.waiting
@@ -279,7 +342,11 @@ class SilentPlayers:
         if self.host is None:
             raise RuntimeError("silent players: the host of %s is not known" % join)
         with _Busy(self):
+            mods = self._mods_of(client)
+            if self.pilot.games and mods != self.mods:
+                self._end_games()
             if not self.pilot.games:
+                self.mods = mods
                 self._spawn()
             self.host.wait_for("the lobby for the silent players", lambda: "LobbyMenu" in states(self.host) or None, timeout=60)
             for i, gc in enumerate(self.pilot.games):
@@ -340,7 +407,7 @@ class SilentPlayers:
 
     def close(self):
         self.pilot.stop()
-        errors = []
+        errors = list(self.errors)
         with _Busy(self):
             for gc in self.pilot.games:
                 try:
@@ -349,6 +416,8 @@ class SilentPlayers:
                     errors.append(str(e))
         for line in self.pilot.done:
             print("[silent] %6.1f s %s: %s" % line)
+        if self.mirrored:
+            print("[silent] passed on: %s" % ", ".join("%s %d" % x for x in sorted(self.mirrored.items())))
         if self.pilot.error:
             print("[silent] a silent game stopped answering: %s" % self.pilot.error)
         return errors

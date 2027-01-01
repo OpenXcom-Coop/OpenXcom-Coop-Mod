@@ -69,6 +69,7 @@ const Kind KINDS[] = {
 	{ "bt_ev",                                From::Host,     Pass::No },
 	{ "bt_fatal_vote_answer",                 From::Client,   Pass::No },
 	{ "bt_intent",                            From::Client,   Pass::No },
+	{ "bt_order_drop",                        From::Client,   Pass::No },
 	{ "bt_resync_failed",                     From::Host,     Pass::No },
 	{ "bt_scan_mark",                         From::Anybody,  Pass::Side },
 	{ "campaign_begun",                       From::Host,     Pass::No },

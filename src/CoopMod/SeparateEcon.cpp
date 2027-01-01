@@ -2,6 +2,8 @@
 
 #include "connectionTCP.h"
 #include "SharedEcon.h"
+#include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "CoopNet.h"
 #include "CoopPlayers.h"
@@ -75,7 +77,7 @@ bool g_xcomRefused = false;
 std::string g_xcomRefusedMessage;
 int g_xcomLandReplySeq = 0;
 
-// The base defence both players of a PvP campaign on one world see: the world it belongs to, the window's view and the
+// The base defence all players of a PvP campaign on one world see: the world it belongs to, the window's view and the
 // host's result, this machine's window, and on the host the base, the UFO and which players pressed OK.
 struct BaseDefenseRecord
 {
@@ -84,7 +86,11 @@ struct BaseDefenseRecord
 	BaseDefenseState* window = nullptr;
 	Base* base = nullptr;
 	Ufo* ufo = nullptr;
-	bool hostOk = false, partnerOk = false, start = false, resend = false;
+	bool hostOk = false, start = false, resend = false;
+	CoopSeatSet clientsOk;
+
+	// Every client pressed OK. The game waits for a player who is not here.
+	bool allClientsOk() const { return clientsOk.hasAll(CoopPlayers::clients()); }
 };
 BaseDefenseRecord g_baseDefense;
 
@@ -731,13 +737,18 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "base_defense_choice")
 	{
-		// coop: the X-COM partner pressed Fire! or "Let them in..." in the base-defence window
+		// coop: the X-COM player pressed Fire! or "Let them in..." in the base-defence window
 		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame())
 		{
 			const int attack = obj.get("attack", 0).asInt();
-			if (game->getSavedGame()->pvpOneWorldAlienPeer())
+			if (game->getSavedGame()->pvpOneWorldAlienSeat(CoopNet::sender()))
 			{
 				Log(LOG_INFO) << "[coop] base defence: a choice from the alien player was ignored";
+			}
+			else if (recordOpen(game, attack) && CoopNet::sender() != g_baseDefense.view.xcomSeat)
+			{
+				Log(LOG_INFO) << "[coop] base defence: a choice of seat " << CoopNet::sender() << " was ignored, seat "
+					<< g_baseDefense.view.xcomSeat << " chooses";
 			}
 			else if (recordOpen(game, attack) && g_baseDefense.window && !g_baseDefense.view.rolled
 				&& !g_baseDefense.view.skipped)
@@ -759,15 +770,15 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "base_defense_ok")
 	{
-		// coop: the partner pressed OK on its base-defence window; once both have, the host's globe starts the battle
+		// coop: a player pressed OK on its base-defence window; once everybody has, the host's globe starts the battle
 		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame())
 		{
 			const int attack = obj.get("attack", 0).asInt();
-			if (recordOpen(game, attack) && !g_baseDefense.partnerOk)
+			if (recordOpen(game, attack) && !g_baseDefense.clientsOk.has(CoopNet::sender()))
 			{
-				g_baseDefense.partnerOk = true;
-				Log(LOG_INFO) << "[coop] base defence: the partner pressed OK";
-				if (g_baseDefense.hostOk)
+				g_baseDefense.clientsOk.add(CoopNet::sender());
+				Log(LOG_INFO) << "[coop] base defence: the partner pressed OK (seat " << CoopNet::sender() << ")";
+				if (g_baseDefense.hostOk && g_baseDefense.allClientsOk())
 				{
 					CoopState* box = game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(game->getStates().back());
 					if (box && box->getStateCode() == 3)
@@ -783,7 +794,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	{
 		// The alien player of a PvP campaign commands no X-COM craft: the host ignores its request.
 		if (game && game->getSavedGame() && game->getCoopMod() && game->getCoopMod()->getServerOwner()
-			&& game->getSavedGame()->pvpOneWorldAlienPeer())
+			&& game->getSavedGame()->pvpOneWorldAlienSeat(CoopNet::sender()))
 		{
 			Log(LOG_INFO) << "[coop] final mission request refused: sent by the alien player";
 			return true;
@@ -1808,7 +1819,7 @@ void refuseXcomBattle(Game* game, const std::string& message)
 	Json::Value msg;
 	msg["state"] = "separate_battle_refused";
 	msg["message"] = message;
-	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+	CoopNet::sendToSide((int)FACTION_PLAYER, msg); // an alien player beside the host asked for no battle
 	Log(LOG_INFO) << "[coop] host: the X-COM player's battle request started no battle";
 }
 
@@ -1880,14 +1891,14 @@ void baseDefenseOk(Game* game, bool destroyed)
 		}
 		g_baseDefense.hostOk = true;
 		g_baseDefense.window = nullptr;
-		if (g_baseDefense.partnerOk)
+		if (g_baseDefense.allClientsOk())
 		{
 			g_baseDefense.start = true;
 			Log(LOG_INFO) << "[coop] base defence: both players pressed OK";
 		}
 		else
 		{
-			// the host waits for the partner's OK; that OK closes the box
+			// the host waits for the OK of the others; the last one closes the box
 			game->pushState(new CoopState(3));
 		}
 		return;
@@ -1946,7 +1957,7 @@ void closePartnerWait(Game* game)
 void baseDefensePartnerLost(Game* game)
 {
 	if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && recordOpen(game, g_baseDefense.view.attack)
-		&& !g_baseDefense.partnerOk)
+		&& !g_baseDefense.allClientsOk())
 		g_baseDefense.resend = true;
 }
 
@@ -1956,7 +1967,10 @@ void resendBaseDefense(Game* game)
 		|| !recordOpen(game, g_baseDefense.view.attack))
 		return;
 	g_baseDefense.resend = false;
-	game->getCoopMod()->sendTCPPacketData(baseDefenseMessage("base_defense_open", g_baseDefense.view, true).toStyledString());
+	// A client that still has the window open ignores it, and one that pressed OK waits with a box over its globe.
+	const Json::Value msg = baseDefenseMessage("base_defense_open", g_baseDefense.view, true);
+	for (int seat : g_baseDefense.clientsOk.without(CoopPlayers::clients()))
+		CoopNet::sendTo(seat, msg);
 	Log(LOG_INFO) << "[coop] base defence: sent again after the rejoin";
 }
 
