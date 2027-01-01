@@ -29,6 +29,8 @@ from harness import GameClient, make_user_dir  # noqa: E402
 import test_two_landings_at_once as two  # noqa: E402
 from test_two_landings_at_once import ASK, BRIEF, GEO, SKYRANGER, at, cell, craft_state, seen, stack, top  # noqa: E402
 
+SILENT_SKIP = "compares how two players share the soldiers of a craft"
+
 AVENGER = "STR_AVENGER"
 STAYS_S = 1.5       # long enough for an answer to travel and close a window on the other machine
 
