@@ -260,6 +260,7 @@
   "test_lobby_details_line": 20.0,
   "test_lobby_dialogs": 24.1,
   "test_lobby_gating": 17.9,
+  "test_lobby_keeps_mode": 50.0,
   "test_lobby_lines": 20.0,
   "test_lobby_many_players": 60.0,
   "test_lobby_polish": 16.1,
