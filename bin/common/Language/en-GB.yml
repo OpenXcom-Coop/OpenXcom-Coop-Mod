@@ -112,6 +112,10 @@ en-GB:
   STR_COOP_CRAFT_OTHERS_ABOARD: "Soldiers of {0} are aboard this craft. It can only be transferred without them."
   STR_COOP_NOT_YOUR_CRAFT: "Only the owner of this base can change this craft."
   STR_COOP_ACTION_REFUSED: "Action refused"
+  # coop: the buttons under a soldier list that shows the soldiers of all players
+  STR_COOP_CREW_ALTERNATE: "ALTERNATE"
+  STR_COOP_CREW_SEQUENCE: "SEQUENCE"
+  STR_COOP_CREW_OWN_ONLY: "MY SOLDIERS ONLY"
   # coop: the answer to an order for a base when the free places are kept for players who have none.
   STR_COOP_BASE_PLACE_KEPT: "One place is kept free for each player without a base."
   # coop: why the host refused an order (SharedEcon::showFail)

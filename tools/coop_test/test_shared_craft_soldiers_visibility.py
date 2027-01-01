@@ -1,9 +1,9 @@
-"""Playtest: the craft-crew assignment screen shows only YOUR soldiers.
+"""The craft-crew assignment screen shows the soldiers of all players in the order in
+which they leave the craft, and with MY SOLDIERS ONLY exactly your own.
 
-Same ownership parity as the base roster, for CraftSoldiersState. Each player sees
-only their own soldiers to assign; each loads their own onto the shared craft (a
-mixed-owner crew forms because both contribute). Non-destructive: filter a local
-copy, never mutate the shared roster.
+Same ownership parity as the base roster, for CraftSoldiersState. Each loads their
+own onto the shared craft (a mixed-owner crew forms because both contribute).
+Non-destructive: filter a local copy, never mutate the shared roster.
 
 Run:  python tools/coop_test/test_shared_craft_soldiers_visibility.py
 """
@@ -32,7 +32,8 @@ def _first_craft_id(gc):
     raise AssertionError("no real base")
 
 
-def _displayed(gc, craft_id):
+def _displayed(gc, craft_id, own_only):
+    gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": own_only})
     r = gc.ok({"cmd": "open_screen", "screen": "craft_soldiers", "craft_id": craft_id})
     assert r.get("ok"), f"could not open craft_soldiers: {r}"
     gc.wait_for("craft_soldiers up",
@@ -40,7 +41,7 @@ def _displayed(gc, craft_id):
                 timeout=15, interval=0.3)
     ids = gc.cmd({"cmd": "screen_state"}).get("displayed", [])
     gc.ok({"cmd": "close_screens"})
-    return sorted(ids)
+    return ids
 
 
 def main():
@@ -56,8 +57,14 @@ def main():
         assert cid_h == cid_c, "craft id differs across machines"
         print(f"setup: craft {cid_h}; host owns {host_owned}, client owns {client_owned}")
 
-        host_sees = _displayed(host, cid_h)
-        client_sees = _displayed(client, cid_c)
+        everybody = [s["id"] for s in _roster(host)]
+        for gc, cid in ((host, cid_h), (client, cid_c)):
+            shown = _displayed(gc, cid, False)
+            assert shown == everybody, f"{gc.name} craft-crew shows {shown}, want the whole roster {everybody}"
+        print("PASS: each player's craft-crew screen shows everybody, in the order of the roster")
+
+        host_sees = sorted(_displayed(host, cid_h, True))
+        client_sees = sorted(_displayed(client, cid_c, True))
         print(f"host craft-crew screen shows:   {host_sees}")
         print(f"client craft-crew screen shows: {client_sees}")
 
@@ -65,7 +72,7 @@ def main():
             f"host craft-crew shows {host_sees}, want only its own {host_owned}"
         assert client_sees == client_owned, \
             f"client craft-crew shows {client_sees}, want only its own {client_owned}"
-        print("PASS: each player's craft-crew screen shows only their own soldiers")
+        print("PASS: with MY SOLDIERS ONLY each player's craft-crew screen shows only their own soldiers")
     finally:
         js.shutdown()
 

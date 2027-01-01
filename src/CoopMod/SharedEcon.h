@@ -523,7 +523,8 @@ int lastCraftOrderSeat(const Craft* craft);
 /// Assign/remove @a soldier to/from @a craft in the shared world (SHARED
 /// only - caller gates). @a onOff = desired final state (true = aboard). Submits
 /// craft_assign; mutates nothing locally (replica applies from shared_apply).
-void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff);
+/// @a seat: as in submitCommandEngine.
+void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff, int seat = -1);
 
 /// Set the ABSOLUTE quantity of @a itemType loaded on @a craft in
 /// the shared world (SHARED only - caller gates). Submits craft_equip; mutates
@@ -731,15 +732,16 @@ size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t plac
 /// coop: the base-roster index of display row @a row of visibleSoldiers(@a game, @a base);
 /// @a row unchanged outside SHARED or when it is out of range.
 size_t visibleRowToRosterIndex(Game* game, Base* base, size_t row);
-/// Moves the soldier at @a row of @a visible (the owner-filtered list a roster
-/// screen shows) one place up or down, or to the top / bottom with @a max, by
-/// sending this player's new soldier order at @a base to the host (soldier_order).
+/// Moves the soldier at @a row of @a visible (the list a roster screen shows)
+/// one place up or down, or to the top / bottom with @a max, by sending the new
+/// order of the soldiers it passes at @a base to the host (soldier_order).
 /// False when the row cannot move that way; nothing is sent then.
 bool submitSoldierMove(Game* game, Base* base, const std::vector<Soldier*>& visible,
 	unsigned int row, bool up, bool max);
-/// Sends this player's soldier order at @a base (their own soldiers, in the new
-/// order) to the host (soldier_order); the roster changes when it lands.
-void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order);
+/// Sends a new order of the soldiers @a shown at @a base to the host (soldier_order);
+/// the roster changes when it lands. Only the part of the list that changes is sent,
+/// so two players can move soldiers in one list at once. Sends nothing without a change.
+void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order, const std::vector<Soldier*>& shown);
 /// Host: send @a text (a text node, see textKey) as a CraftErrorState "alert" that only
 /// @a playerName's machine shows, in its own language (a replica of another player ignores it).
 void hostPlayerNotice(Game* game, const std::string& playerName, const Json::Value& text);
@@ -898,7 +900,7 @@ void awaitPostBattleWorld();
 /// HOST: send the restream mark right after a resync restream (connectionTCP::sharedResyncStream) or a Separate
 /// campaign's post-battle world push took its snapshot. It rides the same message order as the
 /// host's results, so the replica can tell which results the snapshot holds.
-void sendRestreamMark(Game* game);
+void sendRestreamMark(Game* game, int seat = -1);
 
 /// REPLICA: called first for every received message (connectionTCP::onTCPMessage).
 /// Between a restream mark and the adoption of that world, a host world result

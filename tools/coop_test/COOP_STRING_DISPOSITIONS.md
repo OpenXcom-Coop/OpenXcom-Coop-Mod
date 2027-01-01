@@ -214,6 +214,9 @@ allowed as long as its row says so.
 | STR_COOP_NOT_YOUR_SOLDIER | WIRED | - | Separate campaign command refusal (`SharedEcon` soldier commands): the soldier belongs to the partner. Distinct from the battle deny STR_COOP_DENY_NOT_YOUR_UNIT, which answers a battle order. |
 | STR_COOP_CRAFT_OTHERS_ABOARD | WIRED | - | The Transfer screen's message on a craft with another player's soldiers aboard (`SharedEcon::craftTransferRefusal`), and the host's refusal of an order for such a craft (`transferValidate`, shown in COOP_DLG_SHARED_FAIL). {0} = the soldiers' owners. |
 | STR_COOP_NOT_YOUR_CRAFT | WIRED | - | Separate campaign: the notice a visitor gets for a click that would change the partner's craft (`SeparateEcon::refuseForeignCraftChange`; craft screen, pilots, item arrows, craft templates). |
+| STR_COOP_CREW_ALTERNATE | WIRED | - | Button under the base's and the craft's soldier list (`CrewControls`): the crew leaves the craft in turn, a soldier of each player. Shown while the soldiers of exactly two players are at the base. |
+| STR_COOP_CREW_SEQUENCE | WIRED | - | Button of the same lists: the crew leaves the craft one player after the other, the host's soldiers first. |
+| STR_COOP_CREW_OWN_ONLY | WIRED | - | Switch of the same lists: only the player's own soldiers are listed, and a move keeps them on the places they hold. |
 | STR_COOP_MONTHLY_LIMIT_REACHED | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the order holds more than the monthly purchase limit leaves. |
 | STR_COOP_NOT_FOR_SALE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the Purchase screen does not offer this row at this base. |
 | STR_COOP_REFUSED_BASE_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |

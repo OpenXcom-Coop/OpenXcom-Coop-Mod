@@ -51,6 +51,8 @@ def main():
     js = shared_fixture.bring_up("jgift", (48890, 48891, 48190))
     host, client = js.host, js.client
     try:
+        for gc in (host, client):  # the lists show the soldiers of all players: this test reads the own ones from them
+            gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": True})
         owner = {s["id"]: s["owner"] for s in _roster(host)}
         host_owned = sorted(sid for sid, o in owner.items() if o == 0)
         client_owned = sorted(sid for sid, o in owner.items() if o == 1)

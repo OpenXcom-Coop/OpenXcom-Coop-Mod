@@ -168,6 +168,8 @@ OPT bool coopGhostStepper;
 // true. Per player, never synced. keyPartnerCursors (default H) flips it on any screen while a session is live and
 // saves the options file (Game::run).
 OPT bool coopShowPartnerCursors;
+// coop: the MY SOLDIERS ONLY button of the soldier lists (CoopMod/CrewControls.h)
+OPT bool coopOwnSoldiersOnly;
 OPT SDLKey keyPartnerCursors;
 
 // coop: "Show Who Changed a List". On a list that several players edit together (Sell/Sack, Purchase/Hire, Transfer,

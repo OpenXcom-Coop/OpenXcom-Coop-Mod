@@ -1,5 +1,6 @@
 #include "CoopSide.h"
 #include <vector>
+#include "CoopLines.h"
 #include "CoopNet.h"
 #include "CoopPlayers.h"
 #include "connectionTCP.h"
@@ -297,8 +298,18 @@ void sendToMySide(const Json::Value& message)
 
 void sendNewestToMySide(connectionTCP* coop, int slot, const Json::Value& message)
 {
-	if (coop && (CoopPlayers::mySeat() != 0 || mySideHasOthers()))
-		coop->sendCoopSnapshot(slot, message.toStyledString());
+	const int me = CoopPlayers::mySeat();
+	const std::string text = message.toStyledString();
+	if (me != 0)
+	{
+		if (coop)
+			coop->sendCoopSnapshot(slot, text);
+		return;
+	}
+	const SavedGame* save = connectionTCP::getStaticSave();
+	for (int seat : CoopPlayers::clients())
+		if (sameSide(save, seat, me))
+			CoopLines::sendNewestTo(seat, slot, text);
 }
 
 bool isFromMySide(const Json::Value& message)

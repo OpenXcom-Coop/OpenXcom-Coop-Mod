@@ -191,12 +191,16 @@ def row_next_soldier(player):
     ui.close_to_geoscape(player)
 
 
-def row_sack_gone(both, player, partner):
+def row_sack_gone(both, player):
     sid = own(player)[1]
     open_info(player, sid)
     ui.click(player, ui.button("SACK"))
     assert sack_question(player)[0] == sid, "premise: the question names the soldier"
-    sack(both, partner, sid)
+    # only its owner can let it go: an order of the player that was still on its way
+    index = [b["name"] for b in player.ok({"cmd": "geo_state"})["bases"]].index(BASE)
+    player.ok({"cmd": "shared_cmd", "jcmd": "sack", "baseId": index, "payload": {"soldierId": sid}})
+    ui.poll(lambda: all(sid not in ids(gc) for gc in both), 10)
+    assert all(sid not in ids(gc) for gc in both), ("premise: sacked on both machines", sid)
     time.sleep(0.5)
     left = ids(player)
     if ui.top(player) == "SackSoldierState":
@@ -270,7 +274,7 @@ def rows_windows(both):
     row_diary(client)
     row_sack(both, client, host, own(client)[1], "sack")
     row_next_soldier(client)
-    row_sack_gone(both, client, host)
+    row_sack_gone(both, client)
     row_rank_armor(both, client, host)
     last = roster(host, BASE)[-1]
     player, partner = (host, client) if last["owner"] == 0 else (client, host)
