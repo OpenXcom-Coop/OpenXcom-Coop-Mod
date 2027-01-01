@@ -12,7 +12,9 @@ the last seat, there a test uses harness.CLIENT_SEAT. The harness lets the silen
 windows that the test does not know, and at the end of the test compares their worlds, or their battles, with the host's.
 A test that changes a unit, a world or an option with the same command on both of its machines has changed it on the
 silent ones too: the harness passes such a command on (see NOT_MIRRORED). A silent game has the mods and the options of the
-test's client. A silent player closes every window that would hold up the others, places its first base in a Separate campaign, presses
+test's client. In the answers that a test reads the silent players, their bases and their results are left out of the lists
+(without_silent), so a test that says "two players" or "two bases" runs as it is. A text that names them and a number that
+counts them stay. The worlds are compared whole. A silent player closes every window that would hold up the others, places its first base in a Separate campaign after the players of the test, presses
 READY and END TURN when the others wait for it, and votes YES. It gives no order.
 
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
@@ -43,7 +45,7 @@ JOIN_S = 90
 NOT_MIRRORED = re.compile(
     r"^(get_|get$|list_|find_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|server_list|"
     r"inject_input|dismiss_popup|profile_ok|press_|disconnect_to_menu|quit|place_first_base|battle_inventory|battle_ui|battle_items$|"
-    r"battle_end_turn|hold_|stall_|report_|hash_|event_log|display_rules|equip_layouts|geo_events|soldier_layouts|soldier_record|"
+    r"battle_end_turn|confirm_landing|inventory_click|hold_|stall_|report_|hash_|event_log|display_rules|equip_layouts|geo_events|soldier_layouts|soldier_record|"
     r"incoming_transfers|option_values|save_markers|month_report|base_report|research_check|craft_loadout)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_ok|_pos)$")
 MIRROR_S = 20
@@ -56,6 +58,10 @@ SEAT_FIELDS = frozenset((
 SEAT_LISTS = frozenset(("ready", "recvSeats", "soldierOwners", "vehicleOwners"))
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
+SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
+RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
+PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
+FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
 DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
 
 
@@ -72,6 +78,33 @@ def renamed(value, field=None):
     if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
         return SWAP.get(value, value)
     return value
+
+
+OWN_FIELDS = ("name", "player", "playerName", "owner", "ownerName", "ownerPlayerName", "base", "baseName")
+
+
+def without_silent(value, field=None):
+    """The same answer without the silent players: their entries in lists, and what stands under their names."""
+    if isinstance(value, dict):
+        return {k: without_silent(v, k) for k, v in value.items() if k not in NAMES}
+    if isinstance(value, list):
+        return [without_silent(v) for v in value if not _silent_entry(v, field)]
+    return value
+
+
+def _silent_entry(v, field):
+    if isinstance(v, str):
+        return v.strip() in NAMES + BASES
+    if isinstance(v, dict):
+        return any(isinstance(v.get(k), str) and v[k].strip() in NAMES + BASES for k in OWN_FIELDS) or \
+            (field in RESULTS_BY_SEAT and v.get("seat") in SILENT_SEATS)
+    if isinstance(v, list):
+        return any(isinstance(x, str) and x.strip() in NAMES + BASES for x in v)
+    return field in PLAYERS_BY_SEAT and isinstance(v, int) and not isinstance(v, bool) and v in SILENT_SEATS
+
+
+def read_by_the_test(answer):
+    return without_silent(renamed(answer) if CLIENT_SEAT != 1 else answer)
 
 
 def renamed_command(obj):
@@ -99,6 +132,7 @@ class Autopilot:
         self._thread = None
         self._speed_set = {}
         self._pressed = {}
+        self.may_place = lambda i: True     # a first base: when it is the turn of silent player i
         self._t0 = time.monotonic()
 
     def take(self, gc):
@@ -163,7 +197,7 @@ class Autopilot:
             gc._cmd({"cmd": "newgame_ok"})
             what = "difficulty"
         elif "BuildNewBaseState" in stack:
-            what = self._place_base(i, gc)
+            what = self._place_base(i, gc) if self.may_place(i) else None
         elif top == "BriefingState":
             gc._cmd({"cmd": "close_briefing"})
             what = "briefing closed"
@@ -223,6 +257,9 @@ class SilentPlayers:
         self.mods = None            # the mods of the silent games
         self.given = {}             # {(machine, command): when}, for the commands that both machines get
         self.mirrored = {}          # {command name: how often}
+        self.bases = 0              # how many bases the host has, while the first ones are placed
+        self.bases_asked = self.first_base_at = 0.0
+        self.pilot.may_place = self._may_place
 
     # ---- called by the harness for every command and every end of a game -------------------------------------------
 
@@ -249,6 +286,10 @@ class SilentPlayers:
         has closed the join windows of the host and of its own client."""
         if self.joined and not self.busy and not self.waiting:
             self._mirror(gc, obj)
+            if self.first_base_at and time.monotonic() - self.bases_asked > 0.2 and self.host.sock:
+                with _Busy(self):
+                    self.bases = len(self.host._cmd({"cmd": "geo_state"}).get("bases") or [])
+                self.bases_asked = time.monotonic()
         if self.busy or not self.waiting or WAY != 1 or obj.get("cmd") not in WINDOW_COMMANDS:
             return
         host, client = self._host_of(self.waiting[1]), self.waiting[0]
@@ -258,6 +299,16 @@ class SilentPlayers:
             ready = all(states(m)[-1:] == ["LobbyMenu"] and self._in_lobby(m) for m in (host, client))
         if ready:
             self._come_in()
+
+    def _may_place(self, i):
+        """The bases of the test's own players come first, in the host's list too, then those of the silent ones in order."""
+        if not self.first_base_at:
+            self.first_base_at, self.bases = time.monotonic(), 0
+        if self.bases < 2 + i and time.monotonic() - self.first_base_at < FIRST_BASES_S:
+            return False
+        if i == len(self.pilot.games) - 1:
+            self.first_base_at = 0.0
+        return True
 
     def _mirror(self, gc, obj):
         name = str(obj.get("cmd"))
