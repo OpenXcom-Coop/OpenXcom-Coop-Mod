@@ -17154,6 +17154,7 @@ std::string TestServer::execute(const std::string& line)
 				for (const std::string& t : nb->harnessMissionTypes())
 					types.append(t);
 				resp["missionTypes"] = types;
+				resp["before"] = nb->settingsKey();
 				if (req.isMember("type"))
 				{
 					const std::string want = req["type"].asString();
