@@ -143,15 +143,18 @@ minutes. Start it by hand, no runner takes it. All orders and their answers are 
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
 - `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
 - `test_party_rooms.py` - four games: one room, public or on the local network, brings in every player of the lobby, one of them over the relay, and the one who is missing in a battle.
+- `test_party_rooms_bad_line.py` - a custom battle of four players in a public room whose lines are slow, lose packets and drop out (`bad_line.py`): lost while the battle is sent, lost again on the way back, the host's own line down.
+- `test_party_rooms_bad_line_campaign.py` - the same for a Shared campaign of three players, on the globe and in a landing.
 - `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_lobby_details_line.py` - the funds, bases and crafts of each player in the lobby are right, and the same on both machines.
-- `test_lobby_ready.py` - a campaign, a resumed campaign and a custom battle start only after every player has pressed READY, and a changed setting takes READY back. In every other test the games press READY by themselves (`auto_ready`, switched on by `GameClient.connect`).
+- `test_lobby_ready.py` - a campaign, a resumed campaign and a custom battle start only after every player has pressed READY, and a changed setting takes READY back. The host stays READY when the last guest leaves. In every other test the games press READY by themselves (`auto_ready`, switched on by `GameClient.connect`).
 - `test_player_name_missing.py` - nobody hosts or joins without a player name: HOST in the server list, the HOST window, DIRECT CONNECT and a saved server.
 - `test_host_name_new_campaign.py` - a new campaign is hosted under the saved name without a visit to the server list, a saved campaign under the name of its host.
 - `test_save_many_players.py` - a campaign with three or four players is saved at a format of its own, two-player saves keep theirs.
 - `test_lobby_many_players.py` - four games: the same four rows on every machine, READY of each, who gets a window and who a chat line at a join, a leave and a return, and four names in the save.
 - `test_lobby_seat_moves.py` - three games: the middle player leaves the lobby and the last one moves to that place, READY and DETAILS go with the player.
+- `test_lobby_random_actions.py` - four games do random things in the lobby: join, leave, disappear, change sides and settings, READY, START, another save or kind of game. After each one all lists say the same, and START is there exactly when everybody is READY. Over TCP, UDP and a public room. The last line names the seed of the run.
 - `test_solo_battle_many_players.py` - three games: a custom battle that the host began alone goes on with three, the soldiers are dealt at CONTINUE BATTLE, every joined player walks one.
 - `test_battle_save_many_players.py` - three games: the save of a custom battle names its players, and goes on only with them, each with the own soldiers.
 - `test_resume_many_players.py` - three games, Shared and Separate: the resumed lobby waits for everybody of the save and refuses a stranger and a name that is taken.

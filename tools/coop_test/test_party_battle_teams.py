@@ -1,16 +1,13 @@
 """A custom battle in teams with four players, the parts that only a battle with two sides has. Two against two, three
 against one, and the host on the aliens with an ally. test_teams_three and test_teams_four have the sides themselves.
 
-Players who play at the same time:
+Here the players play at the same time. One after the other: test_party_battle_teams_in_turn.py.
   equip    X-COM's players equip, each sees the pointers and names of its own side only, the aliens' players have no such
            screen and nobody waits for them. The line of a player who is ready names the others of X-COM
   order    players of one side order at the same moment: whoever has waited longest is served next. An order of the other
            side in that time is refused and does not stand in the line. The same in the aliens' turn
   waits    while a unit walks, the allies of its player read whom they wait for, and the other side does not
   count    END TURN 1/2, 2/2 counts the side whose turn it is. The other side reads whose movement it is
-One player after the other (traditional turns):
-  turns    the players of X-COM one after the other, then those of the aliens. Only the active one can walk. Its allies read
-           whose turn it is, the other side does not
 Copies are equal after every part.
 
 Run:  python tools/coop_test/test_party_battle_teams.py [XXAA] [XXXA] [AXXA]     (default: all three)
@@ -26,7 +23,6 @@ import party  # noqa: E402
 import party_battle as PB  # noqa: E402
 import team_battle as TB  # noqa: E402
 import test_party_battle_start as start  # noqa: E402
-import test_party_battle_turns as turns  # noqa: E402
 import session  # noqa: E402
 from session import battle_state, event_state  # noqa: E402
 
@@ -37,7 +33,6 @@ KEEP = {"coopCancelOnEnemySpotted": False, "coopCancelOnVisibilityGain": False, 
 FACTION = {"X": PB.PLAYER, "A": PB.ALIEN}
 MOVEMENT = {PB.PLAYER: "X-COM movement", PB.ALIEN: "Alien movement"}
 WAITS = "Please wait for %s's action to finish"
-ON_TURN = "It is %s's turn"
 LONG = (PB.LANES[0][0], (21, 24, 0))
 STEPS = (((12, 26, 0), (13, 26, 0)), ((15, 26, 0), (16, 26, 0)), ((18, 26, 0), (19, 26, 0)))
 
@@ -200,7 +195,7 @@ def next_side(p, then):
 
 
 def parallel(split):
-    c = PB.Checks(f"test_party_battle_teams {split}, at the same time")
+    c = PB.Checks(f"test_party_battle_teams {split}")
     with party.Party(f"t{split}p", players=GAMES, options=KEEP) as p:
         setup(p, split)
         c.step("equip", equip, p, c, split)
@@ -217,66 +212,12 @@ def parallel(split):
     return c.done()
 
 
-def traditional(split):
-    c = PB.Checks(f"test_party_battle_teams {split}, one after the other")
-    with party.Party(f"t{split}t", players=GAMES, options=dict(KEEP, CoopTurnMode="traditional")) as p:
-        setup(p, split)
-        for seat in TB.seats_of(split, "X"):
-            start.on_equip_screen(p, [seat])
-            start.press_ok(p.seat(seat))
-        p.wait_all("turn 1", lambda gc: battle_state(gc).get("turn") == 1, timeout=60)
-        for gc in p.all:
-            session.dismiss_battle_start_overlays(gc)
-        calm(p, split)
-        for turn in (1, 2):
-            for letter, then in (("X", (1, turn)), ("A", (0, turn + 1))):
-                for seat in TB.seats_of(split, letter):
-                    turns.wait_holder(p, c, seat)
-                    who_reads_whose_turn(p, c, split, seat)
-                    if turn == 1:
-                        c.step(f"seat {seat} walks alone", walks_alone, p, c, split, seat)
-                    PB.press_end_turn(p.seat(seat))
-                c.step(f"side and turn {then}", next_side, p, then)
-                p.assert_battles_equal(f"side and turn {then}")
-        c.step("end", p.finish)
-    return c.done()
-
-
-def who_reads_whose_turn(p, c, split, active):
-    """The line stands above the map once the windows of the new turn are closed."""
-    text = ON_TURN % p.names[active]
-    allies = [s for s in TB.seats_of(split, split[active]) if s != active]
-    read, begin = set(), time.time()
-    while time.time() < begin + 1 or (time.time() < begin + 5 and not set(allies) <= read):
-        for s in PB.seats_of(p):
-            TB.close_turn_window(p.seat(s))
-            if text in (battle_state(p.seat(s)).get("coopWaitText") or ""):
-                read.add(s)
-    c.want(f"who reads \"{text}\"", sorted(read), allies)
-
-
-def walks_alone(p, c, split, active):
-    """The order of everybody else does nothing, the walk of the active player arrives."""
-    for seat in [s for s in PB.seats_of(p) if s != active] + [active]:
-        uid = own(p, split, seat)[0]
-        home = PB.pos(p.host, uid)
-        tile, dest = STEPS[0]
-        put(p, uid, tile)
-        try:
-            if seat or active == 0:
-                PB.order_walk(p, seat, uid, dest)
-            else:       # not the host's turn: TAB need not reach the unit, the click is what counts
-                p.host.cmd({"cmd": "map_tile_click", "x": dest[0], "y": dest[1], "z": dest[2]})
-        except AssertionError as e:
-            print(f"     seat {seat} cannot send its order: {str(e)[:120]}", flush=True)
-        time.sleep(1.2)
-        p.wait_battle_idle()
-        c.want(f"seat {active}'s turn: the unit of seat {seat} is on", PB.pos(p.host, uid), dest if seat == active else tile)
-        PB.send_back(p, uid, home)
-    p.assert_battles_equal(f"after the walk of seat {active}")
+def run(name, battle):
+    """One battle for each split of the command line."""
+    wrong = [split for split in (sys.argv[1:] or SPLITS) if battle(split)]
+    print(f"\n{name}: {'FAILED: ' + ', '.join(wrong) if wrong else 'PASSED'}")
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":
-    wrong = [f"{split} {part.__name__}" for split in (sys.argv[1:] or SPLITS) for part in (parallel, traditional) if part(split)]
-    print(f"\ntest_party_battle_teams: {'FAILED: ' + ', '.join(wrong) if wrong else 'PASSED'}")
-    sys.exit(1 if wrong else 0)
+    sys.exit(run("test_party_battle_teams", parallel))

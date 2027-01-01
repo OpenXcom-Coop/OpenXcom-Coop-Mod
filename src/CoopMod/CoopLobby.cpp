@@ -95,7 +95,9 @@ NewBattleState *battleSettings(Game *game)
 std::string settingsNow(Game *game)
 {
 	const CoopSession &session = connectionTCP::session;
-	std::string now = std::to_string(connectionTCP::_coopGamemode) + " " + std::to_string(g_teamPicks)
+	// 0 and 1 are the same game, everybody is X-COM: the host's game has 0 once its last guest has left.
+	const int mode = connectionTCP::_coopGamemode == 0 ? 1 : connectionTCP::_coopGamemode;
+	std::string now = std::to_string(mode) + " " + std::to_string(g_teamPicks)
 		+ " " + (session.customBattleCraftLocked ? std::to_string(session.customBattleCraftId) : "-");
 	if (session.lobbyMode == 0 && !session.customBattleResumePending)
 	{
@@ -169,11 +171,11 @@ Worth campaignWorth(Game *game, int seat)
 		worth.bases += unowned.bases;
 		worth.crafts += unowned.crafts;
 	}
-	if (CoopSide::isPvpMode(mode)) // X-COM's one treasury
-		worth.funds = CoopSide::seatPlaysAliens(mode, seat) ? 0 : save->getFunds();
+	if (CoopSide::seatPlaysAliens(mode, seat))
+		worth.funds = 0;
 	else if (const std::vector<int64_t> *funds = save->getSeparateCampaign().getPlayerFunds(player))
 		worth.funds = funds->empty() ? 0 : funds->back();
-	else if (seat == 0)
+	else if (seat == 0 || CoopSide::isPvpMode(mode)) // one X-COM player against the aliens has the campaign's one treasury
 		worth.funds = save->getFunds();
 	return worth;
 }
@@ -558,6 +560,10 @@ void tick(Game *game)
 					lobby->refresh();
 	nameBattlePlayers(game);
 	const bool before = beforeStart(game);
+	// The last guest has left, and the host's door opens again for the next one. For that moment nobody counts as connected,
+	// but the lobby is the same one: the host stays READY, as when one of several guests leaves.
+	if (!before && connectionTCP::getServerOwner() && !connectionTCP::getCoopStatic() && buttonThere(game))
+		return;
 	if (!before)
 	{
 		// started, or over: the next lobby begins without marks
