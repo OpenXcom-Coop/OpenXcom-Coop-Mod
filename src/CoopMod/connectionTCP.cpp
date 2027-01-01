@@ -47749,6 +47749,7 @@ bool connectionTCP::coopAdoptWorldInPlace(const std::string& key)
 // baseIndex is absent or out of range), _destroyBase and the Sell/Transfer visibility from the payload, then vanilla's
 // own applyVisibility(). Vanilla parity: on a destroyed base the buttons show and do nothing (btnSellClick /
 // btnTransferClick guard !_destroyBase). No DebriefingState edit (friend access).
+// An alien player of a PvP campaign has no part in X-COM's base: no buttons, and without _base no window about it after OK.
 void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 {
 	if (!deb)
@@ -47758,8 +47759,9 @@ void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 	SavedGame* sg = _game->getSavedGame();
 	const int idx = d.get("baseIndex", -1).asInt();
 	deb->_destroyBase = d.get("destroyBase", false).asBool();
-	deb->_base = (sg && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
-	deb->_showSellButton = d.get("showSell", false).asBool() && (deb->_base != nullptr || deb->_destroyBase);
+	const bool aliens = sg && sg->pvpOneWorldAlienHere();
+	deb->_base = (sg && !aliens && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
+	deb->_showSellButton = d.get("showSell", false).asBool() && !aliens && (deb->_base != nullptr || deb->_destroyBase);
 	deb->_showTransferButton = deb->_showSellButton;
 	if (deb->_base && d.isMember("sale")) // Separate: who had a unit in the battle sells, the base's owner transfers
 	{

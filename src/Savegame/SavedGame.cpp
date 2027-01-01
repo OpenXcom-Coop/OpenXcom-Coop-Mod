@@ -2131,7 +2131,7 @@ int64_t SavedGame::getFundsShown() const
 {
 	if (pvpOneWorldAlienHere())
 	{
-		return 1000;
+		return CoopSide::FUNDS_SHOWN_TO_ALIENS;
 	}
 	return getFunds();
 }
