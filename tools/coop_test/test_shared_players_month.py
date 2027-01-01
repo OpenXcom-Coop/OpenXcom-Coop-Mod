@@ -139,9 +139,7 @@ def main():
             return r.result()
 
         # names
-        p.host.ok({"cmd": "load_save_menu", "file": SAVE})
-        p.host.wait_for("the host window", lambda: session.has_state(p.host, "HostMenu"))
-        p._host_lobby(True)
+        p.open_save(SAVE)
         for n in seats(p)[1:-1]:
             p.join(n)
         right, p.names = p.names, p.names[:-1] + (STRANGER,)
@@ -158,9 +156,7 @@ def main():
         # resume
         p.join(last)
         p.ready()
-        p.host.wait_for("RESUME is possible", lambda: p.host.ok({"cmd": "lobby_state"})["startEligible"] or None)
-        p.host.ok({"cmd": "lobby_action"})
-        p._come_in(p.clients)
+        p.press_resume()
         ok = until(lambda: all((owners(gc), month(gc)) == before for gc in p.all))
         own = {n: p.seat(n).ok({"cmd": "get_coop"})["localSeat"] for n in seats(p)}
         r.check("resume", ok and own == {n: n for n in own}, {"before": before, "seats": own, "after": [

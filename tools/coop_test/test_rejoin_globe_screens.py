@@ -8,6 +8,7 @@ returning player.
   base_screen     the host is in a base's soldier list.
   popup           a message of the game lies over the host's globe.
   landing_host    the host's craft is at a site, the landing question is open. It can still be answered afterwards.
+                  In a Shared campaign the returning player is asked too.
   landing_client  the second player's craft is at a site and the question is open on the second player's screen. The
                   craft waits there, and the player is asked again after the return. Separate only: in a Shared campaign
                   the two players have one base and the host's craft.
@@ -154,12 +155,13 @@ def row_landing_host(g):
     asked = D.top(g.host) == "ConfirmLandingState"
     g.host.cmd({"cmd": "decline_landing"})
     home = wait(lambda: D.stk(g.host) == [GLOBE], 10.0)
-    if g.shared:
-        # everybody is asked there, and a player who has not answered is asked again every few seconds
-        wait(lambda: D.top(g.client) == "ConfirmLandingState", 15.0)
+    if g.shared:        # every player is asked, and the craft goes home only when all said no
+        both = wait(lambda: D.top(g.client) == "ConfirmLandingState", 15.0)
         g.client.cmd({"cmd": "decline_landing"})
-        home = home and wait(lambda: not g.host.ok({"cmd": "shared_landing_state"})["pending"], 10.0)
-    cell(g.name + "-can_be_answered", asked and home, {"asked": asked, "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
+        asked = asked and both
+        home = wait(lambda: D.stk(g.client) == [GLOBE], 10.0) and home
+    cell(g.name + "-can_be_answered", asked and home, {"asked": asked, "host": D.stk(g.host), "client": D.stk(g.client),
+                                                        "craft": craft_of(g, "HostBase", craft)})
 
 
 def row_landing_client(g):

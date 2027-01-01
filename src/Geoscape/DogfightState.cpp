@@ -733,7 +733,7 @@ DogfightState::DogfightState(GeoscapeState *state, Craft *craft, Ufo *ufo, bool 
 	// Set this as the interception handling UFO shield recharge if no other is doing it
 	if (_ufo->getShieldRechargeHandle() == 0)
 	{
-		_ufo->setShieldRechargeHandle(_interceptionNumber);
+		_ufo->setShieldRechargeHandle(_fightNumber);
 	}
 }
 
@@ -1140,11 +1140,11 @@ void DogfightState::update()
 		// Check if the UFO's shields are being handled by an interception window
 		if (_ufo->getShieldRechargeHandle() == 0)
 		{
-			_ufo->setShieldRechargeHandle(_interceptionNumber);
+			_ufo->setShieldRechargeHandle(_fightNumber);
 		}
 
 		// UFO shields
-		if ((_ufo->getShield() != 0) && (_interceptionNumber == _ufo->getShieldRechargeHandle()))
+		if ((_ufo->getShield() != 0) && (_fightNumber == _ufo->getShieldRechargeHandle()))
 		{
 			int total = _ufo->getCraftStats().shieldRecharge / 100;
 			if (RNG::percent(_ufo->getCraftStats().shieldRecharge % 100))
@@ -1520,9 +1520,9 @@ void DogfightState::update()
 		{
 			if (_ufo->getShootingAt() == 0)
 			{
-				_ufo->setShootingAt(_interceptionNumber);
+				_ufo->setShootingAt(_fightNumber);
 			}
-			if (_ufo->getShootingAt() == _interceptionNumber)
+			if (_ufo->getShootingAt() == _fightNumber)
 			{
 				if (_ufo->getFireCountdown() == 0)
 				{
@@ -1530,7 +1530,7 @@ void DogfightState::update()
 				}
 			}
 		}
-		else if (_ufo->getShootingAt() == _interceptionNumber)
+		else if (_ufo->getShootingAt() == _fightNumber)
 		{
 			_ufo->setShootingAt(0);
 		}
@@ -2902,6 +2902,11 @@ void DogfightState::moveWindow()
 	}
 	_btnMinimizedIcon->setX(_minimizedIconX); _btnMinimizedIcon->setY(_minimizedIconY);
 	_txtInterceptionNumber->setX(_minimizedIconX + 18); _txtInterceptionNumber->setY(_minimizedIconY + 6);
+}
+
+std::pair<int, int> DogfightState::harnessWindowPosition() const
+{
+	return { _window->getX(), _window->getY() };
 }
 
 /**

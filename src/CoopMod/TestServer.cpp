@@ -1242,6 +1242,12 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 	DogfightState* df = resolveDogfight(geo, req.get("craft_id", -1).asInt(),
 	                                    req.get("ufo_id", -1).asInt());
 	if (!df) { resp["error"] = "no matching dogfight"; return; }
+	if (action == "aggressiveEverywhere") // the right click on AGGRESSIVE: all open windows of this machine
+	{
+		df->btnAggressiveRightPress(nullptr);
+		resp["ok"] = true;
+		return;
+	}
 	int warg = req.get("arg", 0).asInt();
 	SDL_Event ev;
 	ev.type = SDL_MOUSEBUTTONDOWN;
@@ -1738,17 +1744,22 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		resp["passed"] = vote.passed;
 		resp["id"] = Json::UInt64(vote.id);
 		resp["action"] = vote.action;
-		resp["totalPlayers"] = vote.totalPlayers;
-		resp["requiredYes"] = vote.requiredYesVotes;
+		resp["totalPlayers"] = vote.totalPlayers();
+		resp["requiredYes"] = vote.requiredYesVotes();
 		resp["starterSeat"] = vote.starterSeat;
 		resp["localSeat"] = connectionTCP::localSeat();
 		resp["remainingMs"] = Json::UInt(vote.remainingMilliseconds());
 		resp["noDeadline"] = vote.noDeadline;
 		resp["defaultTimeoutMs"] = Json::UInt(VoteSession::DEFAULT_TIMEOUT_MS);
 		resp["votes"] = Json::arrayValue;
-		for (int value : vote.votes)
+		for (int value : vote.votesBySeat())
 		{
 			resp["votes"].append(value);
+		}
+		resp["voters"] = Json::arrayValue;
+		for (int seat : vote.voters())
+		{
+			resp["voters"].append(seat);
 		}
 		resp["playerNames"] = Json::arrayValue;
 		for (const std::string& name : vote.playerNames)
@@ -1765,6 +1776,7 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			{
 				resp["menuPlayerNames"].append(name);
 			}
+			resp["menuRule"] = menu->getRuleText();
 			resp["menuRows"] = menu->getPlayerRowsText();
 			resp["menuStatus"] = menu->getStatusText();
 			resp["menuFinished"] = menu->isFinished();
@@ -1859,8 +1871,13 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			}
 		}
 
+		std::vector<int> seats;
+		for (int seat = 0; seat < players; ++seat)
+			seats.push_back(seat);
+		names.resize((std::size_t)players);
+
 		VoteSession probe;
-		probe.start(1, req.get("action", "probe").asString(), "PROBE", "Probe?", players, names, starter);
+		probe.start(1, req.get("action", "probe").asString(), "PROBE", "Probe?", seats, names, starter);
 		resp["defaultTimeoutMs"] = Json::UInt(VoteSession::DEFAULT_TIMEOUT_MS);
 		resp["remainingMs"] = Json::UInt(probe.remainingMilliseconds());
 		resp["timedOutAtDeadline"] = probe.timedOut(probe.deadlineTicks);
@@ -1879,11 +1896,11 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		const VoteDecision decision = probe.decision();
 		resp["decision"] = decision == VoteDecision::Passed ? "passed"
 			: (decision == VoteDecision::Failed ? "failed" : "pending");
-		resp["requiredYes"] = probe.requiredYesVotes;
+		resp["requiredYes"] = probe.requiredYesVotes();
 		resp["yesVotes"] = probe.yesVotes();
 		resp["noVotes"] = probe.noVotes();
 		resp["votes"] = Json::arrayValue;
-		for (int value : probe.votes)
+		for (int value : probe.votesBySeat())
 		{
 			resp["votes"].append(value);
 		}
@@ -5516,6 +5533,9 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				jd["soundsPlayed"] = df->harnessSoundsPlayed(); // SFX raised on this machine
 				jd["replica"] = df->isReplicaView();
 				jd["visible"] = df->isLocallyVisible();
+				jd["window"] = Json::Value(Json::arrayValue);
+				jd["window"].append(df->harnessWindowPosition().first);
+				jd["window"].append(df->harnessWindowPosition().second);
 				if (df->isLocallyVisible()) ++visibleCount;
 				// Full per-machine frame-agreement fields.
 				jd["isReplicaView"] = df->isReplicaView();
@@ -5651,7 +5671,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			model.setFaction(name, req["factions"][i].asString());
 		}
 		for (size_t i = 0; i < names.size() + 1; ++i)
-			resp["ownerSequence"].append(model.nextMissionOwner(names));
+		{
+			const std::vector<std::string> asked = model.monthPlayers(names);
+			resp["ownerSequence"].append(asked.empty() ? std::string() : asked.front());
+		}
 		for (Json::ArrayIndex i = 0; i < req["winners"].size(); ++i)
 		{
 			const int winner = req["winners"][i].asInt();
@@ -5663,7 +5686,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		// Read the scheduler again after applying the victories to prove that only
 		// unfinished factions continue receiving mission-generation turns.
 		for (size_t i = 0; i < names.size() + 1; ++i)
-			resp["remainingOwnerSequence"].append(model.nextMissionOwner(names));
+		{
+			const std::vector<std::string> asked = model.monthPlayers(names);
+			resp["remainingOwnerSequence"].append(asked.empty() ? std::string() : asked.front());
+		}
 		resp["allCompleted"] = model.allPlayerFactionsCompleted(names);
 		for (const std::string& faction : model.getCompletedFactions())
 			resp["completedFactions"].append(faction);
@@ -14095,10 +14121,55 @@ bool TestServer::executeOrderLine(const std::string& cmd, const Json::Value& req
  *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, dogfightStops,
  *              ageMs, as in CoopClockRule::Player; what is left out is a player on the geoscape who was heard from just
  *              now). Returns steps, one number per row.
+ *  month_players_model  read-only, needs no game: players P1, P2, ... of the "factions" given. "finished": the players
+ *              whose faction has won ("waiting": the others then wait for their finale). Returns asked, for each of
+ *              "months" the players whose conditions the scripts read, in order. With "actor", the player who ran a
+ *              mission, got an event and a marker: history, what each player's scripts then count (runs, event,
+ *              othersMarkers) and whether the actor's mission is that player's too (mission).
  * Returns true if @a cmd was ours.
  */
 bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (cmd == "month_players_model")
+	{
+		SeparateEcon::CampaignData model;
+		std::vector<std::string> names;
+		for (const Json::Value& faction : req["factions"])
+		{
+			names.push_back("P" + std::to_string(names.size() + 1));
+			model.ensurePlayers(names);
+			model.setFaction(names.back(), faction.asString());
+		}
+		for (const Json::Value& seat : req["finished"])
+			model.completePlayerFaction(names.at(seat.asUInt()));
+		if (req.get("waiting", false).asBool())
+			model.queueUnfinishedFactionRechecks(names);
+		resp["asked"] = Json::Value(Json::arrayValue);
+		for (int month = 0; month < req.get("months", 1).asInt(); ++month)
+		{
+			Json::Value asked(Json::arrayValue);
+			for (const std::string& name : model.monthPlayers(names))
+				asked.append(name);
+			resp["asked"].append(asked);
+		}
+		if (req.isMember("actor"))
+		{
+			const std::string actor = names.at(req["actor"].asUInt());
+			model.addMissionRun(actor, "RUN");
+			model.addGeneratedEvent(actor, "EVENT");
+			model.addMissionMarker(actor, "MARKER");
+			for (const std::string& name : names)
+			{
+				Json::Value& seen = resp["history"][name];
+				seen["runs"] = model.getMissionRuns(name, "RUN");
+				seen["event"] = model.wasEventGenerated(name, "EVENT");
+				seen["othersMarkers"] = model.getOtherPlayersMissionMarkers(name, "MARKER");
+				seen["mission"] = model.isSameFaction(name, actor);
+			}
+		}
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd != "clock_rule_players")
 		return false;
 	Json::Value steps(Json::arrayValue);
@@ -14351,6 +14422,7 @@ bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req
 
 /**
  * Text hooks. Same C1061 reason as the dispatchers above.
+ *  player_row  host only: a player without a game in the table of players, see below.
  *  name_list  {names: [..]} or {seats: [..]}: the text that windows and messages show for a list of players.
  *  top_texts  read-only: {state, texts: [{text, visible, x, y, w, h, textW, textH, lines}]} of every Text of the top
  *             screen, in the order they were added to it. w and h are the field, textW and textH the space the text needs.
@@ -14394,13 +14466,58 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 		if (req.isMember("code"))
 			_game->pushState(new CoopState(req["code"].asInt(), req.get("value", 0).asInt()));
 		else if (req.isMember("title"))
+		{
+			std::vector<int> voters;
+			for (int seat = 0; seat < (int)names.size(); ++seat)
+				voters.push_back(seat);
 			_game->pushState(new VoteMenu(1, "harness", req["title"].asString(), req["question"].asString(),
-				(int)names.size(), (int)names.size(), names, 60000));
+				voters, (int)names.size(), names, 60000));
+		}
 		else if (req.isMember("error"))
 			_game->pushState(new ErrorMessageState(_game->getLanguage()->getString(req["error"].asString())
 				.arg(CoopNames::list(_game->getLanguage(), names)), _game->getStates().back()->getPalette(),
 				_game->getMod()->getInterface("transferMenu")->getElement("errorMessage")->color, "BACK13.SCR",
 				_game->getMod()->getInterface("transferMenu")->getElement("errorPalette")->color));
+		resp["ok"] = true;
+		return true;
+	}
+	// player_row {name, state[, byChoice][, repair]}: gives a player who has no game of its own a place in the host's table and
+	// takes it to this state the way the connection code does, so the clients hear of it. state "free" takes the place away.
+	if (cmd == "player_row")
+	{
+		const std::string name = req["name"].asString();
+		const std::string state = req["state"].asString();
+		if (!connectionTCP::getServerOwner() || CoopPlayers::mySeat() != 0)
+		{
+			resp["error"] = "player_row: only on the host of a session";
+			return true;
+		}
+		int seat = CoopPlayers::seatOf(name);
+		if (state == "gone" || state == "free")
+		{
+			CoopPlayersKeeper::setStarted(state == "gone");
+			if (state == "free" && !CoopPlayers::isConnected(seat))
+				CoopPlayersKeeper::admit(name); // only a player who is here can give the place back
+			CoopPlayersKeeper::left(seat, req.get("byChoice", false).asBool());
+		}
+		else
+		{
+			if (seat < 0)
+				CoopPlayersKeeper::setStarted(false); // a running game takes nobody new
+			if (!CoopPlayers::isConnected(seat))
+				seat = CoopPlayersKeeper::admit(name);
+			if (CoopPlayers::player(seat).repairing)
+				CoopPlayersKeeper::endRepair(seat, state == "playing");
+			else if (req.get("repair", false).asBool())
+				CoopPlayersKeeper::beginRepair(seat);
+			else
+				CoopPlayersKeeper::setState({ seat }, state == "joining" ? CoopPlayerState::Joining
+					: state == "loading" ? CoopPlayerState::Loading : CoopPlayerState::Playing);
+		}
+		CoopPlayersKeeper::setStarted(true);
+		if (state == "playing") // what the host does when a player confirms the world
+			connectionTCP::session.resumeAck = CoopPlayers::allPlaying();
+		resp["seat"] = seat;
 		resp["ok"] = true;
 		return true;
 	}

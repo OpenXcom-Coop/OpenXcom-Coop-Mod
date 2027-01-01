@@ -47,7 +47,8 @@ class Checks:
 
 
 def on_all(p, req):
-    answers = p.each(req)
+    """The host last: it may send an event with the check value of the battle right after the change."""
+    answers = p.each(req, sorted(p._live(), reverse=True))
     bad = {s: a for s, a in answers.items() if not a.get("ok")}
     assert not bad, f"{req} was refused: {bad}"
     return answers

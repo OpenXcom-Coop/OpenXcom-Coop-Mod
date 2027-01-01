@@ -58,7 +58,7 @@ KEY_BATTLE_GOES_ON, KEY_BATTLE_ENDS = "48612", "48613"
 W, POLL = 5.0, 0.1
 WATCH_CAP_S = 135  # abort_after_action's waits end at the debriefs; >= max(120, 2.5 x the measured 31.9 s)
 TITLE, QUESTION = "Abort Mission", "Abort Mission?"                   # en-US STR_ABORT_MISSION / _QUESTION
-RULE = "STRICT MAJORITY: 2 OF 2 YES VOTES"
+RULE = "ALL OF THESE PLAYERS HAVE TO SAY YES"
 REFUSAL = "Only the host can abort the mission"                       # STR_COOP_ABORT_HOST_ONLY (retired)
 VOTEMENU_REFUSAL = "VoteMenu (answer via vote_cast; not dismissable)"
 # Measured: the host's AbortMissionState non-button texts on the classic boot, in order, with `visible`.
