@@ -6,7 +6,7 @@ Four games, a new Shared campaign. One line per row, in this order, each goes on
   join      while the fourth player joins, the host and the fourth player get the window "... has joined", the two others a
             chat line and no window
   list      every machine shows the same four rows in the same order, sorted by name as at first, each with READY or
-            NOT READY, X-COM and a ping. Only the host's row may be without a ping. No text of the window is cut off at 320x200
+            NOT READY, X-COM and a ping. No text of the window is cut off at 320x200
   ready     two of four have pressed READY: no START, and the line under the list names exactly the two others, on the
             machines that wait. A third READY changes the same mark on all four machines. With all four START is there
   leave     the third player presses DISCONNECT: the host gets the window "... has left", the two others a chat line and no
@@ -116,6 +116,7 @@ class Watch:
 class Rows:
     def __init__(self, p):
         self.p = p
+        self.order = list(range(p.players))     # the players as they joined
 
     def join(self):
         """Runs first: everybody but the last player is in the lobby."""
@@ -130,13 +131,13 @@ class Rows:
         p = self.p
         want = sorted(p.names)
         expect(p, "the rows %s on every machine" % want, lambda gc: names(gc) == want)
+        # the host tells the times of its lines every two seconds
+        expect(p, "a ping in every row", lambda gc: all(re.fullmatch(r"\d+ ms", row[3]) for row in rows(gc)))
         for gc in p.all:
             for row in rows(gc):
                 name, ready, team, ping = row
                 if ready not in ("READY", "NOT READY") or team != "XCOM":
                     raise Bad("%s shows the row %s" % (gc.name, row))
-                if not re.fullmatch(r"\d+ ms", ping) and name.strip() != p.names[0]:
-                    raise Bad("%s shows no ping for %s: %r" % (gc.name, name, ping))
             for t in texts(gc):
                 if t["textW"] > t["w"] or t["textH"] > t["h"]:
                     raise Bad("%s: a text does not fit: %s" % (gc.name, t))
@@ -176,6 +177,8 @@ class Rows:
 
     def back(self):
         p, gone = self.p, 2
+        self.order.remove(gone)
+        self.order.append(gone)
         watch = Watch(p)
         p.rejoin(gone, wait=False)
         watch.until("%s in every lobby" % p.names[gone], lambda: all(p.names[gone] in names(gc) for gc in p.all))
@@ -197,8 +200,9 @@ class Rows:
         with open(os.path.join(p.dir(0), "xcom1", SAVE), encoding="utf-8", errors="replace") as f:
             block = re.search(r"(?m)^coopPlayers:\r?\n((?:  - .*\r?\n)+)", f.read())
         saved = [line.strip()[2:] for line in block.group(1).splitlines()] if block else []
-        if saved != list(p.names):
-            raise Bad("the save names %s, the players are %s" % (saved, list(p.names)))
+        names = [p.names[n] for n in self.order]
+        if saved != names:
+            raise Bad("the save names %s, the players are %s" % (saved, names))
         p.finish()
 
 

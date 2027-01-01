@@ -82,6 +82,8 @@ MODE = "custom battle"                         # raw.bring_up_lobby + drive_to_b
 CRASHED_LINE = "[00-00-0000_00-00-00.000]\t[INFO]\t[bundle-info-crashed-session] written before the crash\n"
 SECRET = "bundle-info-secret-7f3a"
 HOME = os.path.expanduser("~")
+# the account name in the short form of Windows, when the folder of the test games is written with it ("RUNNER~1"), or ""
+SHORT_USER = (re.findall(r"[\\/]users[\\/]+([^\\/]+~\d+)[\\/]", harness.TEMP_ROOT, re.IGNORECASE) or [""])[0]
 USER = os.environ.get("USERNAME") or os.environ.get("USER") or ""
 SHADER_DIR = os.path.join(HOME, "oxc-bundle-info-shaders")   # never created: the option only has to hold the path
 SHADER = os.path.join(SHADER_DIR, "Bundle.OpenGL.shader")
@@ -92,15 +94,18 @@ VERSION_RE = re.compile(r"OpenXcom Version: (.+)$")
 GENERATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 PROBE_USER, PROBE_ORG = "probeuser", "Probe Org"
 PUBLIC_IP, LAN_IP = "203.0.113.7", "192.168.1.20"
-# home folders with an apostrophe in the name and those of a Linux whose /home is a link to /var/home: (label, the path as
-# the log has it, what the report must hold). Each stands in PROBE as label|path|. A quote that closes a quoted path is
-# not part of the name, and a folder that only looks like a home folder stays.
+# home folders with an apostrophe in the name, those that Windows names in its short form and those of a Linux whose /home
+# is a link to /var/home: (label, the path as the log has it, what the report must hold). Each stands in PROBE as
+# label|path|. A quote that closes a quoted path is not part of the name, and a folder that only looks like a home folder
+# stays.
 HOMES = (
     ("apostrophe", "C:\\Users\\Pat.O'%s\\Documents" % PROBE_USER, "<home>\\Documents"),
     ("apostrophe-end", "C:\\Users\\%s'\\Documents" % PROBE_USER, "<home>\\Documents"),
     ("apostrophe-last", "C:/Users/Pat.O'%s" % PROBE_USER, "<home>"),
     ("apostrophe-org", "C:\\Users\\%s\\OneDrive - O'%s\\x" % (PROBE_USER, PROBE_ORG), "<home>\\OneDrive - <org>\\x"),
     ("quoted", "'C:\\Users\\%s' and 'D:\\games\\x'" % PROBE_USER, "'<home>' and 'D:\\games\\x'"),
+    ("short-name", "C:\\Users\\%s~1\\AppData\\x" % PROBE_USER[:6].upper(), "<home>\\AppData\\x"),
+    ("short-name-slash", "c:/users/%s~1/AppData/x" % PROBE_USER[:6].upper(), "<home>/AppData/x"),
     ("var-home", "/var/home/%s/.local/x" % PROBE_USER, "<home>/.local/x"),
     ("var-other", "/var/homework/x /srv/var/x", "/var/homework/x /srv/var/x"),
 )
@@ -191,6 +196,8 @@ def home_leaks(text):
     out = [f for f in sorted(forms) if f in low]
     if len(USER) >= 3 and USER.lower() in low:
         out.append("account name")
+    if SHORT_USER and SHORT_USER.lower() in low:
+        out.append("short account name")
     return out
 
 

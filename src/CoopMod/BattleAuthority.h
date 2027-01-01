@@ -370,16 +370,17 @@ struct BattleAuthority
 	std::atomic<bool> peerLeftByChoice{false};
 
 	/// Seat -> FACTION_* lookup, backed by the private store below. The store
-	/// starts empty and factionOf() falls back to FACTION_PLAYER for any
-	/// unmapped/out-of-range seat (classic and SHARED co-op, where every valid
-	/// seat is on the player side). setSeatFaction() lets the handshake init
-	/// populate the real seat map.
+	/// starts empty; the handshake fills it with setSeatFaction() for every
+	/// player of the battle. FACTION_NONE for a seat without an entry: no
+	/// player has it, so it is on no side.
 	int factionOf(int seat) const;
 
 	/// coop: true iff @a seat (0..3) has an entry in the seat->faction
-	/// store. factionOf() cannot answer this - it falls back to FACTION_PLAYER
-	/// for an unmapped seat. Read-only.
+	/// store. Read-only.
 	bool seatMapped(int seat) const;
+
+	/// How many players this battle has, with and without soldiers: the seats in the seat->faction store.
+	int seatCount() const;
 
 	/// True iff the currently active side in @a s (SavedBattleGame::
 	/// getSide()) is the faction this machine's localSeat commands
@@ -419,12 +420,12 @@ struct BattleAuthority
 	void setSeatFaction(int seat, int faction);
 
 	/// Clears the seat->faction store back to "everything unmapped" (every
-	/// seat falls back to factionOf()'s FACTION_PLAYER default).
+	/// seat is on no side, FACTION_NONE).
 	void resetSeatFactions();
 
 private:
 	static const int kMaxSeats = 4; // COOP_SEAT_0..COOP_SEAT_3
-	static const int kUnmapped = -1;
+	static const int kUnmapped = -1; // FACTION_NONE
 	// Cross-thread safety (see the note above the enum): std::atomic, same
 	// reasoning as hostSim/localSeat/phase/battleId above - resetSeatFactions()
 	// is reachable from resetBattleAuthority(), which the UDP-monitor thread
@@ -888,7 +889,7 @@ bool coopSuppressNonPlayerThink(const SavedBattleGame* s);
 
 /// true iff a human
 /// seat commands @a faction in this co-op battle - a seat 0..3 MAPPED to it in the seat->faction
-/// store (seatMapped(): an unmapped seat's FACTION_PLAYER default never counts), i.e. gm2 / gm3's
+/// store (seatMapped()), i.e. gm2 / gm3's
 /// hostile side and every co-op player side. False outside an active co-op battle, so single
 /// player and every AI side stay byte-identical. Read by the guarded vanilla terms
 /// (SavedBattleGame::canUseWeapon()'s AI weapon-use delay: a human seat's units skip only
