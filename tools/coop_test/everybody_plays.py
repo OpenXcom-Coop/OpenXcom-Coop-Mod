@@ -138,8 +138,11 @@ class Run:
     def vote(self, gc, choice):
         """Everybody has an opinion on what is asked. The host's own vote is YES already."""
         v = gc.cmd({"cmd": "vote_state"})
+        if not v.get("active"):
+            gc.cmd({"cmd": "vote_close"})       # the vote has failed, its window waits for CLOSE
+            return
         if v.get("active") and (v.get("votes") or [])[v.get("localSeat", 0):][:1] == [-1]:
-            yes = choice.random() < 0.6
+            yes = choice.random() < (0.1 if v.get("action") == "abandon_mission" else 0.6)   # a long battle shows more
             gc.cmd({"cmd": "vote_cast", "id": v["id"], "yes": yes})
             self.write("seat %d votes %s" % (self.p.seat_of(gc), "YES" if yes else "NO"))
 
@@ -161,6 +164,10 @@ class Run:
             else:
                 calm = 0
                 for n, (gc, top) in enumerate(zip(self.p.all, tops)):
+                    if top == "BattlescapeState" and "BasescapeState" in session.states_stripped(gc):
+                        # a click on the lift of a base shows how its soldiers would stand in a defence
+                        gc.cmd({"cmd": "inject_input", "kind": "key", "key": ESCAPE})
+                        continue
                     if top in ("GeoscapeState", "BattlescapeState", "MainMenuState"):
                         continue
                     if top == "VoteMenu":

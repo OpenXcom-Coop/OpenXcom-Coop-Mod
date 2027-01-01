@@ -1,5 +1,5 @@
 ### Changed
-
 - A craft with another player's soldiers aboard can no longer be transferred
-  to another base, because that moved these soldiers too. A message names the
-  players whose soldiers are aboard. Without them the craft can go.
+  to another base. A message names the players whose soldiers are aboard, and
+  without them the craft can go. Before, in a Shared campaign their soldiers
+  were moved with it.

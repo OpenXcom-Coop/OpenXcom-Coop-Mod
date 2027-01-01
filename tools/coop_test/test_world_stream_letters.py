@@ -34,6 +34,8 @@ from harness import GameClient, make_user_dir, shutdown_clients
 import session
 from session import battle_state
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "fixtures", "auto_end_crash.sav")
 PORT = "47945"                      # this file's lobby key (unique in tools/coop_test)

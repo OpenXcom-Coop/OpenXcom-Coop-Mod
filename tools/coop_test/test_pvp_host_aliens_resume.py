@@ -57,6 +57,8 @@ import pvp_fixture as PF  # noqa: E402
 import session  # noqa: E402
 import test_pvp_host_aliens_start as HA  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 KEYS = {"save_quit_before_placement": ("53319", "53320"), "crash_before_placement": ("53321", "53322"),
         "merged_then_save_quit": ("53323", "53324"), "ironman_start": ("53325", "53326")}
 SAVE = "host_aliens_start"

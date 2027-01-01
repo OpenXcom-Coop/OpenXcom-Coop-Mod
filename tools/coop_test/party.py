@@ -248,7 +248,8 @@ class Party:
 
     def _close_join_windows(self):
         for gc in self.all:
-            if session.has_state(gc, "Profile"):
+            stack = session.states_stripped(gc)
+            if "Profile" in stack and "LobbyMenu" in stack:  # the lobby comes behind the window some milliseconds later
                 gc.cmd({"cmd": "profile_ok", "top": True})
 
     def wait_joined(self, n, timeout=BRING_UP_S):

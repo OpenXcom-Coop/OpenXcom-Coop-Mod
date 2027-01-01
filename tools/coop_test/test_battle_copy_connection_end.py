@@ -39,6 +39,8 @@ from session import battle_state, event_state  # noqa: E402
 import test_hash_coverage as HV  # noqa: E402
 import test_host_combat as HC  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY = "49739"
 MISSION, SEED_MAP = "STR_TERROR_MISSION", 1
 HELD = "[coop-test] battle_save_hold: held at unit record"

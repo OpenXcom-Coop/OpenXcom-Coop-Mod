@@ -6,9 +6,12 @@ Steps, one PASS / FAIL line each:
   start      every machine names the same sides. There is one base, the X-COM player's, on every machine.
   objects    an undetected UFO of the host's world is on every alien player's globe.
   orders     the host refuses each order of an alien player. X-COM's own order goes through.
+  lobby      the line about a player in the lobby, before START and over the running campaign: an alien player reads $1,000
+             and nothing about X-COM's bases and crafts, the X-COM player reads its own.
   defence    a UFO reaches the base: every player has the window, only the X-COM player chooses, and the battle starts
              after the OK of all, not before the last one.
-  battle     seats and sides in that battle, equal battles, the aliens surrender. All are on the globe again.
+  battle     seats and sides in that battle, equal battles, the aliens surrender. Only the X-COM player has SELL on the page
+             after it and the windows about its base. All are on the globe again.
   month      the month ends, all worlds are equal and every alien player is shown $1,000.
 """
 
@@ -18,6 +21,8 @@ import party
 import pvp_fixture
 import session
 import team_battle as TB
+import test_lobby_details_line as details
+import test_shared_page3 as page3
 from harness import LAND_LAT, LAND_LON
 
 BASE = "XcomBase"
@@ -25,10 +30,21 @@ BUY = {"items": [{"type": 0, "rule": "STR_ELECTRO_FLARE", "qty": 1}]}
 SHOWN_FUNDS = 1000
 LET_IN = "Let them in..."
 REFUSED = 556
+SPARE_LINE = f"Funds: {SHOWN_FUNDS}"
+AFTER_BATTLE = ("GeoscapeState", "DebriefingState", "CoopState")
 
 
 def geo_state(gc):
     return gc.ok({"cmd": "geo_state"})
+
+
+def lobby_lines(gc):
+    """The line about each player. The mouse on a list that was not drawn yet has no effect: once more then."""
+    for _ in range(4):
+        lines = details.shown(gc)
+        if all(isinstance(line, tuple) or "Funds" in line for line in lines.values()):
+            break
+    return lines
 
 
 def bring_up(p, split):
@@ -37,6 +53,7 @@ def bring_up(p, split):
     for n in TB.seats_of(split, "A"):
         p.host.ok({"cmd": "lobby_set_team", "row": p.lobby_row(p.host, n), "team": "Alien"})
         p.wait_all("the pick", lambda gc: gc.ok({"cmd": "coop_sides"})["sides"][n] == "alien", timeout=10)
+    p.lines_before_start = [lobby_lines(gc) for gc in p.all]
     p.ready()
     p.press_start()
     xcom = p.seat(x)
@@ -81,6 +98,27 @@ def check_orders(p, split):
     p.wait_all("X-COM's own order", lambda gc: flares(gc) == 1, timeout=10)
 
 
+def check_lobby(p, split):
+    x = split.index("X")
+    for gc in p.all:
+        details.coop_lobby(gc)
+    funds = geo_state(p.seat(x))["funds"]
+    base = geo_state(p.seat(x))["bases"][0]
+    right = (funds, 1, len(base["crafts"]))
+    wrong = []
+    for when, lines in (("before START", p.lines_before_start), ("running", [lobby_lines(gc) for gc in p.all])):
+        for n, shown in enumerate(lines):
+            line = next(v for k, v in shown.items() if k.startswith(p.names[x]))
+            if n != x and SPARE_LINE not in str(line):
+                wrong.append(f"{when}: seat {n}, an alien player, reads {line} about X-COM")
+            if n == x and when == "running" and line != right:
+                wrong.append(f"{when}: X-COM's player reads {line}, want {right}")
+    for gc in p.all:
+        gc.ok({"cmd": "dismiss_popup"})
+    p.wait_globe()
+    TB.want(not wrong, "; ".join(wrong))
+
+
 def build_defence(p, xcom):
     """A finished missile defence: without one no window opens."""
     kind, x, y = "STR_MISSILE_DEFENSES", 0, 3
@@ -113,15 +151,38 @@ def check_defence(p, split, before_choice=None):
     p.wait_all("the briefing", lambda gc: session.has_state(gc, "BriefingState"), timeout=30)
 
 
-def close_pages(p):
-    """Every player reads and closes its windows after the battle, until all are on the globe."""
+def close_pages(p, split):
+    """Every player reads and closes its windows after the battle, until all are on the globe. What is sold and what
+    the base has no room for is for the X-COM player only."""
+    windows = {n: [] for n in range(len(split))}
+
+    def page(gc):
+        if session.top_state(gc) == "CoopState":
+            gc.cmd({"cmd": "coop_dialog_back"})
+        return session.top_state(gc) == "DebriefingState"
+    p.wait_all("the page after the battle", page, timeout=30)
+    time.sleep(2)       # the world after the battle reaches the other machines behind the page
+    buttons = {}
+    for n in windows:
+        TB.want(page3.to_page2(p.seat(n)), f"seat {n} cannot turn to the page of the recovered items")
+        shown = p.seat(n).ok({"cmd": "debrief_state"})
+        buttons[n] = [k for k in ("sellVisible", "transferVisible") if shown.get(k)]
+
     def step(gc):
         top = session.top_state(gc)
         if top == "GeoscapeState":
             return True
+        seen = windows[p.all.index(gc)]
+        if top not in AFTER_BATTLE and top not in seen:
+            seen.append(top)
         gc.cmd({"cmd": "coop_dialog_back" if top == "CoopState" else "dismiss_popup"})
         return False
     p.wait_all("the globe after the battle", step, timeout=60, interval=0.25)
+    print(f"     buttons {buttons}, windows {windows}", flush=True)
+    aliens = TB.seats_of(split, "A")
+    TB.want("sellVisible" in buttons[split.index("X")], f"the X-COM player cannot sell: {buttons}")
+    TB.want(not any(buttons[n] for n in aliens), f"alien players can sell X-COM's items: {buttons}")
+    TB.want(not any(windows[n] for n in aliens), f"alien players have windows about X-COM's base: {windows}")
 
 
 def check_battle(p, split):
@@ -132,7 +193,7 @@ def check_battle(p, split):
     p.assert_battles_equal("base defence")
     TB.aliens_turn(p, split)
     TB.check_giving_up(p, split, TB.seats_of(split, "A")[-1])       # X-COM keeps its only base
-    close_pages(p)
+    close_pages(p, split)
     p.wait_globe()
 
 
@@ -150,8 +211,8 @@ def check_month(p, split):
         TB.want(shown == SHOWN_FUNDS, f"seat {n} is shown {shown}")
 
 
-STEPS = {"start": check_start, "objects": check_objects, "orders": check_orders, "defence": check_defence,
-         "battle": check_battle, "month": check_month}
+STEPS = {"start": check_start, "objects": check_objects, "orders": check_orders, "lobby": check_lobby,
+         "defence": check_defence, "battle": check_battle, "month": check_month}
 
 
 def play(tag, split):

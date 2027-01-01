@@ -93,8 +93,8 @@ def _deployed(gc):
 
 
 def _want_coop(owner):
-    """Ownership -> in-battle control: seat 0 or unstamped (999) is host control."""
-    return 0 if owner in (0, 999) else 1
+    """Ownership -> in-battle control: unstamped (999) is host control."""
+    return 0 if owner == 999 else owner
 
 
 def _dbg(host, client):

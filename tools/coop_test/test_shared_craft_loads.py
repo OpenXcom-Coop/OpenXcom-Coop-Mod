@@ -603,6 +603,7 @@ def shared_boot(tag, ports, rids, rows, results, walls, setup=None, options=harn
     try:
         try:
             js = shared_fixture.bring_up(tag, ports, host_options=options, client_options=options)
+            shared_fixture.soldiers_of_two(js.host, js.client)
             crash0 = crash_logs(js)
             x = sbe.X(js.host, js.client, js)
             sbe.setup(x)  # option OFF on both, seats differ, H / C / C2, the SKYRANGER, the HostBase index (raises on a miss)

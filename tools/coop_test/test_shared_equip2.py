@@ -164,6 +164,7 @@ def test_weapon(ports):
 # ======================================================================
 def test_armor(ports):
     js = shared_fixture.bring_up("jsarmor", ports)
+    shared_fixture.soldiers_of_two(js.host, js.client)
     host, client = js.host, js.client
     try:
         for gc in (host, client):
@@ -220,6 +221,7 @@ def test_armor(ports):
 # ======================================================================
 def test_deequip(ports):
     js = shared_fixture.bring_up("jcarmor", ports)
+    shared_fixture.soldiers_of_two(js.host, js.client)
     host, client = js.host, js.client
     try:
         # Seed (scaffolding, no store change, called on BOTH): soldier 0 wears
