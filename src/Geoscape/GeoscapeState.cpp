@@ -1741,6 +1741,9 @@ void GeoscapeState::think()
 						jc["fuel"] = craft->getFuel();
 						jc["damage"] = craft->getDamage();
 						jc["shield"] = craft->getShield();
+						// Why the craft has to fly home: its window has no buttons for an order then.
+						jc["lowFuel"] = craft->getLowFuel();
+						jc["mission"] = craft->getMissionComplete();
 						// Each weapon slot's ammo and rearming flag: the host's hourly rearm loads them. Replicas
 						// show them, and refund the loaded clips from them when a weapon comes off the craft.
 						Json::Value jweapons(Json::arrayValue);

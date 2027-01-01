@@ -19,8 +19,7 @@ Boot "campaign", in this order:
   final_yes       player 2 wants it, players 1 and 3 say YES: all three are in the battle.
   abort_away      player 3 presses ABORT and player 1 says YES, then the game of player 2 dies: the battle does not end
                   and the vote is over for the other two.
-  abort_again     only with the word "again" in the command line, it needs a player who can come back into a battle beside
-                  another one: all three are asked once more, and three YES end the battle.
+  abort_again     player 2 is back in the battle: all three are asked once more, and three YES end it.
 Boot "separate" (each player has a base with a craft):
   land_owner_no   player 3's craft arrives: only player 3 is asked, and the NO sends the craft home.
   land_owner_yes  player 3's YES lands it, and all three are in the battle.
@@ -29,7 +28,7 @@ Boot "battle" (custom battle):
                   Two YES: it does not end and the third player is the one who is waited for. The third YES ends it.
 
 A row whose start needs an earlier one is not run when that one failed. Exit 0 only if every row passes, else 2.
-Run:  python tools/coop_test/test_party_votes.py [campaign] [separate] [battle] [again]
+Run:  python tools/coop_test/test_party_votes.py [campaign] [separate] [battle]
 """
 
 import json
@@ -462,11 +461,9 @@ def custom_battle():
 
 def campaign():
     rows = (clock_slowest, clock_screen, land_all_no, land_away, final_no, final_away, land_one_yes, abort_no, abort_dead,
-            abort_yes, final_yes, abort_away)
+            abort_yes, final_yes, abort_away, abort_again)
     needs = {"abort_no": "land_one_yes", "abort_dead": "abort_no", "abort_yes": "land_one_yes", "final_yes": "abort_yes",
              "abort_away": "final_yes", "abort_again": "abort_away"}
-    if "again" in sys.argv:
-        rows += (abort_again,)
     with party.Party("partyvotes", players=GAMES, transport="tcp") as p:
         p.start_campaign("shared")
         p.slow_clock()

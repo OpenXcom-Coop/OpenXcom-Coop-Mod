@@ -127,6 +127,7 @@
   "test_coop_turnstart_selection": 33.2,
   "test_corpse_node": 21.1,
   "test_craft_alienbase_target": 16.8,
+  "test_craft_on_its_way_home": 12.0,
   "test_craft_pilots": 50.9,
   "test_craft_seat_shares": 25.0,
   "test_craft_status_sync": 9.5,
