@@ -691,7 +691,10 @@ void CoopSession::beginHosting()
 	std::vector<std::string> savedNames;
 	if (connectionTCP::_coopCampaign && save && save->isCoopSave())
 		savedNames = save->getCoopPlayers();
-	CoopPlayersKeeper::startHost(sendTcpPlayer, savedNames);
+	// A saved Custom Battle of more than two players goes on with these players, too.
+	else if (customBattleResumePending && connectionTCP::getStaticBattle())
+		savedNames = connectionTCP::getStaticBattle()->coopResume.players;
+	CoopPlayersKeeper::startHost(sendTcpPlayer, savedNames, connectionTCP::_coopCampaign);
 	g_leftByChoice.clear();
 }
 
@@ -5485,7 +5488,7 @@ void flushSync(const Json::Value* equip)
 // `unload`: coopInvGuardHead), the reload key (coopInterceptReload) and the screen's close
 // (coopInventoryCloseGravityUnit, from ~InventoryState). A no-op anywhere but on the co-op host in an active
 // battle, so single player and the client never set it; no baton-refused or side-refused path reaches a site.
-// The host's hand-reaction toggles stay unwrapped. Consumed by flushHostInventoryLatch below.
+// The host's choice of the hand for reactions sets it too. Consumed by flushHostInventoryLatch below.
 void noteHostInventoryChange(const char* site)
 {
 	if (!site || !isCoopBattle() || !coopBattleAuthority().hostSim)
@@ -7941,17 +7944,19 @@ int coopTestHoldBlobAckScope()
 }
 
 // ----- coop (TEST-ONLY force_send_failure, HOST): one-shot, consumed by the host TCP thread's next send to
-// the partner, which then takes its real send-failure branch. Inert unless armed; never read by game logic.
-static std::atomic<bool> g_coopTestForceSendFailure{false};
+// a player (the one at the seat asked for, or the first of them), which then takes its real send-failure branch. Inert unless
+// armed; never read by game logic.
+static std::atomic<int> g_coopTestForceSendFailure{0}; // 0 = off, -1 = the next send to anybody
 
-void coopTestForceSendFailureArm()
+void coopTestForceSendFailureArm(int seat)
 {
-	g_coopTestForceSendFailure.store(true);
+	g_coopTestForceSendFailure.store(seat > 0 ? seat : -1);
 }
 
-static bool coopTestForceSendFailureTake()
+static bool coopTestForceSendFailureTake(unsigned line)
 {
-	return g_coopTestForceSendFailure.exchange(false);
+	int armed = g_coopTestForceSendFailure.load();
+	return armed && (armed < 0 || CoopLines::ofSeat(armed) == line) && g_coopTestForceSendFailure.compare_exchange_strong(armed, 0);
 }
 
 // ----- coop (TEST-ONLY force_server_error, HOST): the main thread's -3
@@ -12379,6 +12384,8 @@ static void denyBusy(std::uint32_t iseq, int seat, const std::string& kind)
 	noteIntentReceived(kind, false);
 	Json::Value msg = CoopWire::makeDeny(iseq, "busy");
 	int served = busyOwnerSeat();
+	if (served < 0)
+		served = coopFatalVoteOpen(); // the host has not answered the question about the wounded
 	if (served < 0)
 		served = g_coopOrderLine.first();
 	if (served >= 0 && served != seat)
@@ -18116,7 +18123,7 @@ void orderLinePass()
 		g_coopHostPress = CoopHostPress();
 		return;
 	}
-	const bool free = !save->getBattleGame()->isBusy() && currentActionId() == 0 && !coopFatalVoteHolds("intent");
+	const bool free = !save->getBattleGame()->isBusy() && currentActionId() == 0 && !coopFatalVoteHolds();
 	if (!g_coopOrderLine.pass(free, SDL_GetTicks()))
 		return;
 	const int seat = g_coopOrderLine.first();
@@ -19929,14 +19936,17 @@ bool coopInterceptReactionHands(BattleUnit* unit, SavedBattleGame* save, bool ri
 	if (coopBattleAuthority().hostSim)
 	{
 		// The baton at the execution point; then Control::HandReaction's own HOST
-		// term - the ownership refusal (STR_COOP_DENY_NOT_YOUR_UNIT). The host's own
-		// toggle stays unwrapped and rides the next emission.
+		// term - the ownership refusal (STR_COOP_DENY_NOT_YOUR_UNIT). The choice goes to
+		// the clients as soon as nothing runs, so the copies are equal again.
 		if (coopBatonTermIsTheFailure(unit, save) || coopReadyTermIsTheFailure(unit, save))
 		{
 			coopRefuseIfNotMayCommand(unit, save);
 			return true;
 		}
-		return CoopBattleUi::refuseControl(CoopBattleUi::Control::HandReaction, unit, save);
+		if (CoopBattleUi::refuseControl(CoopBattleUi::Control::HandReaction, unit, save))
+			return true;
+		CoopDelta::noteHostInventoryChange("reaction_hands");
+		return false;
 	}
 
 	// CLIENT: the baton, then the press becomes a `reaction_hands`
@@ -38523,17 +38533,19 @@ static bool g_coopTestThrowNextRxArmed = false;
 static bool g_coopTestThrowNextRxBackHidden = false;
 static bool g_coopTestThrowNextRxUsed = false;
 static std::string g_coopTestThrowNextRxState;
+static int g_coopTestThrowNextRxSeat = 0; // of this player's messages only, 0 = anybody's
 
-void coopTestThrowNextRxArm(const std::string& state, bool backHidden)
+void coopTestThrowNextRxArm(const std::string& state, bool backHidden, int seat)
 {
+	g_coopTestThrowNextRxSeat = seat;
 	g_coopTestThrowNextRxState = state;
 	g_coopTestThrowNextRxBackHidden = backHidden;
 	g_coopTestThrowNextRxArmed = true;
 }
 
-static void coopTestThrowNextRxCheck(Game* game, const std::string& state, Json::Value& obj, std::string& jsonStr)
+static void coopTestThrowNextRxCheck(Game* game, const std::string& state, int seat, Json::Value& obj, std::string& jsonStr)
 {
-	if (g_coopTestThrowNextRxArmed && (g_coopTestThrowNextRxState.empty() || state == g_coopTestThrowNextRxState))
+	if (g_coopTestThrowNextRxArmed && (!g_coopTestThrowNextRxSeat || seat == g_coopTestThrowNextRxSeat) && (g_coopTestThrowNextRxState.empty() || state == g_coopTestThrowNextRxState))
 	{
 		CoopState* top = game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(game->getStates().back());
 		if (!g_coopTestThrowNextRxBackHidden || (top && !top->isBackVisible() && coopSession))
@@ -39174,7 +39186,7 @@ void connectionTCP::updateCoopTask()
 
 				if (consumeNow)
 				{
-					coopTestThrowNextRxCheck(_game, stateString, obj, jsonStr); // coop: TEST-ONLY throw_next_rx (inert unless armed)
+					coopTestThrowNextRxCheck(_game, stateString, received.seat, obj, jsonStr); // coop: TEST-ONLY throw_next_rx (inert unless armed)
 					onTCPMessage(stateString, obj, received.seat, received.line);
 					++consumedThisPass;
 				}
@@ -40277,7 +40289,7 @@ int runTcpLine(unsigned line, bool host, CoopSocket& sock, const std::function<b
 		}
 		if (sent < out.size())
 		{
-			const int n = host && coopTestForceSendFailureTake() ? -1 : sock.send(out.data() + sent, out.size() - sent);
+			const int n = host && coopTestForceSendFailureTake(line) ? -1 : sock.send(out.data() + sent, out.size() - sent);
 			if (n < 0)
 			{
 				DebugLog("Connection ended: send\n");
@@ -43701,8 +43713,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		CoopNet::answer(root);
 
-		// coop: the X-COM player's arc articles that waited for it to hold this world
-		SharedEcon::sendHeldXcomArticles(_game);
+		// coop: the arc articles that waited for the other players to hold this world
+		SharedEcon::sendHeldArticles(_game);
 
 	}
 

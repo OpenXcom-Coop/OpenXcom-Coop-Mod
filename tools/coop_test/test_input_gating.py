@@ -69,6 +69,8 @@ from harness import GameClient, make_user_dir
 import session
 from repro_atom_spot import pin_reaction_fire, assert_reaction_pin_holds
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 FACTION_PLAYER = 0
 COOP_SEAT_NONE = -1
 COOP_SEAT_0 = 0

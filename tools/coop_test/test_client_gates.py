@@ -73,6 +73,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 import session
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 SDLK_TAB = 9        # Options::keyBattleNextUnit default (as in test_equip_freeze)
 SDLK_ESCAPE = 27    # Options::keyCancel - AbortMissionState's own cancel binding
 SDLK_RIGHT, SDLK_LEFT = 275, 276  # Options::keyBattleRight / keyBattleLeft defaults, they scroll the map while held
@@ -581,6 +583,7 @@ def main():
         print(f"  PASS negative control (zero_tu): host TU {h_before['tu']} -> 0, "
               f"host unitsStats moved ({s0} -> {s1})")
 
+        b0 = host.cmd({"cmd": "hash_now", "buckets": ["saveBlob"]})["h"]["saveBlob"]
         host.ok({"cmd": "battle_ui_press", "control": "hand_reaction", "hand": "right"})
         time.sleep(0.6)
         h_after2 = units_by_id(battle_state(host))[h_unit]
@@ -591,15 +594,17 @@ def main():
             "the HOST's hand-reaction press changed none of the reaction fields "
             f"({h_before} -> {h_after2}) - phase 1's 'flags unchanged' assertion "
             "is then vacuous")
-        blobs = {}
-        for gc, who in ((host, "host"), (client, "client")):
-            blobs[who] = gc.cmd({"cmd": "hash_now", "buckets": ["saveBlob"]})["h"]
-        assert blobs["host"]["saveBlob"] != blobs["client"]["saveBlob"], (
-            "saveBlob is EQUAL after the host flipped a reaction-hand field - "
-            "then those fields are not in the hash and phase 1's mint-proof was "
-            "vacuous for them")
+        b1 = host.cmd({"cmd": "hash_now", "buckets": ["saveBlob"]})["h"]["saveBlob"]
+        assert b1 != b0, (
+            "the host's saveBlob did not move when it flipped a reaction-hand "
+            "field - then those fields are not in the hash and phase 1's "
+            "mint-proof was vacuous for them")
+        # the host's choice goes to the client at once
+        c_after2 = units_by_id(battle_state(client))[h_unit]
+        assert all(c_after2[f] == h_after2[f] for f in rflags), (
+            f"the client has {c_after2}, the host {h_after2}")
         print(f"  PASS negative control (hand_reaction): host moved {moved}, "
-              f"client unchanged, saveBlob now DIFFERS")
+              f"host saveBlob moved ({b0} -> {b1}), the client has the same flags")
 
         print("\nALL CLIENT-GATE TESTS PASSED")
     finally:

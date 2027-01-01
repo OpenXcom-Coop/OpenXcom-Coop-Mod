@@ -94,6 +94,7 @@ def row_wrong_owner(r, p):
             {"soldier": sid, "asked (host: served)": asked, "stacks of the others": stacks, "their rows": rows})
     p.each({"cmd": "close_screens"}, seats=others)
     answer_reports(p)
+    p.repair_was_wanted()
 
 
 def main():

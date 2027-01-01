@@ -78,6 +78,8 @@ import pvp_fixture as PF  # noqa: E402
 import session  # noqa: E402
 from session import battle_state, event_state  # noqa: E402
 
+SILENT_SKIP = "expects that nobody but the one X-COM player decides about the last mission: a silent player in the same squad is asked too"
+
 KEY = "53350"
 HOST, CLIENT, BASE = "HostPlayer", "ClientPlayer", "XcomBase"
 WAIT_TITLE = "Waiting for HostPlayer"

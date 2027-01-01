@@ -51,6 +51,8 @@ import test_campaign_battle_gm3 as G3B  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_campaign_rejoin as CR  # noqa: E402
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 # ----- fixture values -----
 KEY = "48034"
 SEED = 1                                     # set on the X-COM client right before each confirm_landing
@@ -278,7 +280,7 @@ def rejoin_geoscape(host, x, ev):
             if top(gc) == "Profile" and (gc is host or dlg(c2).get("code") != 52):
                 pok.append([gc.name, round(time.time() - t_j, 2), gc.cmd({"cmd": "profile_ok", "top": True}).get("ok")])
         d = dlg(host)
-        return top(host) == "CoopState" and d.get("code") == 62 and d.get("backVisible") is True
+        return session.everybody_is_back(host)
     ok, secs = wait(ready, REJOIN_S)
     ev.update(profileOk=pok, readyS=secs, afterJoin=dict(host_view(host), client2Gamemode=G3E.coop(c2).get("gamemode")))
     if not ok:

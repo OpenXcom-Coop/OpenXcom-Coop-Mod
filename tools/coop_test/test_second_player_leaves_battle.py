@@ -106,6 +106,7 @@ def forced(name, host, client, at, ms, title=LEFT):
 def back(host, client, join, resume=True):
     """the player comes back: it waits over the battle, then the host presses RESUME"""
     LW.host_waits(host)
+    session.keep_waiting(host)
     if client.proc.poll() is None:
         LW.to_menu(client)
     else:
@@ -115,7 +116,7 @@ def back(host, client, join, resume=True):
 
     def held():
         LW.popups(host, client)
-        return stack(client)[-2:] == [BS, CS] and LW.waits(client) and dlg(host).get("backVisible") is True and dlg(host).get("code") == WAIT_PLAYERS
+        return stack(client)[-2:] == [BS, CS] and LW.waits(client) and session.everybody_is_back(host) and dlg(host).get("code") == WAIT_PLAYERS
     wait("the player waits over the battle for the host's RESUME", held, 90.0)
     if resume:
         LW.resume(host)

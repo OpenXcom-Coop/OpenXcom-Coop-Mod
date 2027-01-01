@@ -117,7 +117,7 @@ def close_join_windows(p):
     """the "has joined" windows, and with two players the host's RESUME"""
     for gc in p.all:
         if session.top_state(gc) == "Profile":
-            gc.cmd({"cmd": "profile_ok"})
+            gc.cmd({"cmd": "profile_ok", "top": True})
     if p.players == 2 and "RESUME" in window(p.host).get("buttons", []):
         p.host.cmd({"cmd": "coop_dialog_back"})
 

@@ -27,6 +27,7 @@ from session import battle_state  # noqa: E402
 
 GAMES = 3
 LAST = 2
+POCKETS = ("STR_RIGHT_LEG", "STR_LEFT_LEG", "STR_RIGHT_SHOULDER", "STR_LEFT_SHOULDER", "STR_BACK_PACK", "STR_BELT")
 
 
 def drawn(p, seat):
@@ -112,8 +113,13 @@ def equip_repair(p, c):
     clips = [i["id"] for i in p.host.cmd({"cmd": "battle_items"})["items"] if "CLIP" in i["type"]]
     item = next(g for g in start.view(p.host)["ground"] if g["id"] in clips)
     p.host.ok({"cmd": "inventory_click", "slot": "STR_GROUND", "x": item["x"], "y": item["y"]})
-    p.host.wait_for("the clip in the hand", lambda: start.view(p.host).get("selectedItem") in clips or None, timeout=10)
-    p.host.ok({"cmd": "inventory_click", "slot": "STR_RIGHT_LEG", "x": 0, "y": 0})   # the belt may hold ammunition already
+    p.host.wait_for("a clip at the pointer", lambda: start.view(p.host).get("selectedItem") in clips or None, timeout=10)
+    held = start.view(p.host)["selectedItem"]
+    worn = {i["slot"] for i in p.host.cmd({"cmd": "battle_items"})["items"] if i["owner"] == start.view(p.host)["unitId"]}
+    pocket = next(slot for slot in POCKETS if slot not in worn)     # every start of the game equips the soldiers differently
+    p.host.ok({"cmd": "inventory_click", "slot": pocket, "x": 0, "y": 0})
+    p.host.wait_for(f"the clip in {pocket}", lambda: any(
+        i["id"] == held and i["slot"] == pocket for i in p.host.cmd({"cmd": "battle_items"})["items"]) or None, timeout=10)
     p.host.wait_for("the repair", lambda: next(s for s in p.seats()["seats"] if s["seat"] == LAST).get("repairing") or None, timeout=20, interval=0.02)
     time.sleep(0.3)
     always(p, c, "player 3's copy is repaired", pointers_of(p, (0, 1)), 3)

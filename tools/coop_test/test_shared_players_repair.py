@@ -78,6 +78,7 @@ def row_two_at_once(r, p):
             and all(len(new[n]) == 1 for n in wrong) and new[0] == sorted((new[n][0] for n in wrong), key=str),
             {"seconds": took, "asked (host: served)": asked, "report numbers by seat": new})
     answer_reports(p)
+    p.repair_was_wanted()
     p.assert_worlds_equal("both repaired")
 
 
@@ -113,6 +114,7 @@ def row_others_play(r, p):
              "rows": amounts, "asked (host: served)": counts, "on the way": [on_the_way(gc, OTHER_ITEM) for gc in p.all]})
     p.each({"cmd": "close_screens"}, seats=others)
     answer_reports(p)
+    p.repair_was_wanted()
 
 
 def row_seat_stays(r, p):

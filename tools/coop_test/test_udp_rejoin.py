@@ -230,6 +230,7 @@ def row_client2_rejoins(host, client, stub, ctx):
         client2.spawn()
         client2.connect()
         skirmish_client_at_browser(client2)
+        session.keep_waiting(host)
         client2.ok({"cmd": "join_rendezvous", "room": ctx["room2"], "player": "ClientPlayer"})
     except Exception as e:
         return staging(ctx, "client2_rejoins client2 spawn, browser, join_rendezvous room2", short(e, 800), m, stub)
@@ -252,9 +253,9 @@ def row_client2_rejoins(host, client, stub, ctx):
         session.has_state(client2, "BattlescapeState")
         and dialog(client2).get("code") == COOP_DLG_CLIENT_RESUME_HOLD) or None, timeout=60)
         and wait("host dialog offers RESUME", host, lambda: (  # the join's Profile popup sits over the dialog
-            clear_popups(host), dialog(host).get("backVisible"))[1] or None))
+            clear_popups(host), session.everybody_is_back(host))[1] or None))
     if ok:
-        host.ok({"cmd": "coop_dialog_back"})
+        session.press_back_when_shown(host, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
         ok = all(wait(f"{gc.name} top BattlescapeState", gc, lambda gc=gc: (top(gc) == "BattlescapeState") or None)
                  for gc in (host, client2))
     ok = ok and all(wait(f"{gc.name} phase Active", gc, lambda gc=gc: (auth(gc)[0] == "Active") or None)

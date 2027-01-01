@@ -52,6 +52,8 @@ import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_campaign_resume_roles as RR  # noqa: E402  (pure helpers only)
 import test_shared_page3 as P3  # noqa: E402
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 # ----- setup values -----
 KEY = "48019"
 TAG = "campaign_battle_resume"

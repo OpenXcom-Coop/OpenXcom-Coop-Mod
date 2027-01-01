@@ -160,6 +160,8 @@ import session
 from session import battle_state, event_state, pin_ai_neutral, assert_hash_clean
 import repro_atom_walk as raw
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 # ----- the default NEW BATTLE map, pinned (the same pins as test_delta_items) -----
 SEED_MAP = 1
 MAP_FP = -4.48310638993e+18      # host battle_state.mapFingerprint on SEED_MAP 1
