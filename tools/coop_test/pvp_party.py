@@ -215,15 +215,16 @@ class Rows:
 
     def run(self, until, seconds, speed, keep=()):
         """Runs every player's clock until until() holds. Windows are closed through their buttons, except keep."""
-        end = time.time() + seconds
-        while time.time() < end and not until():
-            for gc in self.p.all:
+        end, done = time.time() + seconds, False
+        while not done and time.time() < end:
+            done = bool(until())
+            for gc in self.p.all if not done else ():
                 close_windows(gc, keep)
                 if geo.on_geoscape(gc):
                     gc.ok({"cmd": "geo_set_speed", "idx": speed})
-            time.sleep(0.1)
+            time.sleep(0 if done else 0.1)
         self.p.slow_clock()
-        return bool(until())
+        return done or bool(until())
 
     # ---- rows ------------------------------------------------------------------------------------------------------
 
