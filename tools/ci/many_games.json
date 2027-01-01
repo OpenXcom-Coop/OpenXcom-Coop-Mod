@@ -10,6 +10,7 @@
   "run": [
     "test_custom_battle_many_squads",
     "test_join_many_players",
+    "test_party_battle_teams",
     "test_party_battle_turns",
     "test_party_full_craft",
     "test_party_traffic",
