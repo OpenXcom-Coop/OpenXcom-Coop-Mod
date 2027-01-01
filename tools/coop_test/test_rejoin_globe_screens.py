@@ -154,7 +154,7 @@ def row_landing_host(g):
         # everybody is asked there, and a player who has not answered is asked again every few seconds
         wait(lambda: D.top(g.client) == "ConfirmLandingState", 15.0)
         g.client.cmd({"cmd": "decline_landing"})
-        home = home and wait(lambda: not g.host.ok({"cmd": "landing_questions"}).get("questions"), 10.0)
+        home = home and wait(lambda: not g.host.ok({"cmd": "shared_landing_state"})["pending"], 10.0)
     cell(g.name + "-can_be_answered", asked and home, {"asked": asked, "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
 
 
