@@ -118,7 +118,7 @@ class Rows:
     def told_and_back(self, under):
         """The host reads why it hosts no more, over `under` and nothing else."""
         end = time.time() + TOLD_S
-        while time.time() < end and self.dialog()[0] in (None, 20):  # 20: "... has left the server"
+        while time.time() < end and self.dialog()[0] in (None, 20, 572):  # 20 and 572: "... has left the server"
             time.sleep(0.05)
         code, title = self.dialog()
         stack = jc.stack(self.host)
