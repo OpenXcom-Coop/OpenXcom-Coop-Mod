@@ -8149,8 +8149,9 @@ void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest)
 	}
 	if (craft->getDestination() == target) return;
 	// The arrival at a waypoint comes as patrol_prompt, which pops the alert from the waypoint the craft
-	// still follows and then clears it: a snapshot that gets here first leaves that to it.
-	if (!target && dynamic_cast<Waypoint*>(craft->getDestination())) return;
+	// still follows and then clears it: a snapshot that gets here first leaves that to it. A craft that is not
+	// out any more (the snapshot's status is set before this) turned round on the way: no arrival comes then.
+	if (!target && craft->getStatus() == "STR_OUT" && dynamic_cast<Waypoint*>(craft->getDestination())) return;
 	craft->setDestination(target);
 	sweepOrphanWaypoints(save); // a waypoint the craft left dies here too, as on the host
 }
