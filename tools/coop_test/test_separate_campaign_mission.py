@@ -276,6 +276,7 @@ def main():
             if gc is host and gc.ok({"cmd": "shared_landing_state"})["pending"]:
                 return "pending"
             return None
+        landing_started.keep = ("ConfirmLandingState",)     # also when the host's "pending" comes first
 
         arrival = geo.skip_realtime(
             host, client, 90, speed_idx=2,
