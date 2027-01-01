@@ -7040,25 +7040,32 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 		destroyed->removeBase();
 		delete destroyed;
 		const RuleInterface* itf = _game->getMod()->getInterface("geoscape");
-		SavedGame* save = _game->getSavedGame();
-		const bool alienHere = save->pvpOneWorldAlienHere();
+		const bool alienHere = _game->getSavedGame()->pvpOneWorldAlienHere();
 		popup(new ErrorMessageState(
 			tr(SharedEcon::baseDestroyedText(_game, missiles)).arg(baseName),
 			_palette, itf->getElement("genericWindow")->color, "BACK01.SCR",
 			itf->getElement("palette")->color), alienHere);
-		if (alienHere && save->getBases()->empty())
-		{
-			// The loss check in time5Seconds() runs on the clock, and the clock stands while the X-COM player still has a
-			// window open. This player's ending depends on its own window only, so it is queued behind it here.
-			save->setEnding(END_LOSE);
-			_coopLossCutscenePushed = true;
-			if (save->isIronman())
-				popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
-			popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
-		}
+		showLastBaseLost();
 		return;
 	}
 	popup(new BaseDestroyedState(base, ufo, missiles, false));
+}
+
+/**
+ * PvP on one world, on the host, after a base was removed: the ending when it was X-COM's last one. The loss check in
+ * time5Seconds() runs on the clock, and the clock stands while another player still has a window open. This player's
+ * ending depends on its own window only, so it is queued behind it here.
+ */
+void GeoscapeState::showLastBaseLost()
+{
+	SavedGame* save = _game->getSavedGame();
+	if (!_game->getCoopMod()->getServerOwner() || !CoopSide::pvpOneWorld(save) || !save->getBases()->empty() || _coopLossCutscenePushed)
+		return;
+	save->setEnding(END_LOSE);
+	_coopLossCutscenePushed = true;
+	if (save->isIronman())
+		popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
+	popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
 }
 
 /**
