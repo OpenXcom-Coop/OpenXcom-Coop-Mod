@@ -25,11 +25,8 @@
 #include "../CoopJson.h"
 #include "../CoopPlayers.h"
 #include "../CoopThread.h"
-// handleUdpRemotePeerLost() below needs
-// coopBattleAuthority()/isCoopBattle() for the mid-Active-battle peer-leave
-// gate - the same reason connectionTCP.cpp includes this header directly.
+// gameGoesOnWithoutPeer() and handleUdpRemotePeerLost() below ask whether a battle runs.
 #include "../BattleAuthority.h"
-// coop: handleUdpRemotePeerLost() records a fresh battle start before its reset.
 #include "../CoopHandshake.h"
 #include "../CoopDelta.h" // coopTestHoldHostThreadWait()
 
@@ -1110,52 +1107,15 @@ void disconnectRendezvousUdp(bool ownLeave)
 
 void handleUdpRemotePeerLost()
 {
-    // coop: a rejoiner lost during its in-memory rejoin handshake keeps the pause - the UDP twin
-    // of connectionTCP::disconnectTCP()'s rejoinLost (the spare below, then the pause restored). Read before the clear.
-    const bool udpRejoinLost = connectionTCP::getServerOwner() && onConnect != -1 && CoopHandshake::coopHostRejoinPending();
-
-    // The UDP twin of
-    // connectionTCP::disconnectTCP()'s host branch: a mid-`Active`-battle
-    // peer loss on the HOST keeps the co-op battle authority ALIVE instead
-    // of tearing it down to Idle. Must be read BEFORE clearNetworkSessionQueues()
-    // below (it decides that call's resetAuthority argument) and BEFORE
-    // onConnect is overwritten a few lines down. isCoopBattle() is
-    // getCoopStatic() (onConnect==1, still true on every path that reaches
-    // this function while a battle is live) && phase==Active - exactly the
-    // mid-Active-battle condition the pause needs.
-    const bool sparePeerAbsentUdp =
-        connectionTCP::getServerOwner()
-        && onConnect != -1
-        && (isCoopBattle() || udpRejoinLost)
-        && !connectionTCP::campaignEnded();
+    // A battle_leave that still waits would be wiped by the clear below before the game read it.
+    if (connectionTCP::getServerOwner() && onConnect != -1 && coopBattleAuthority().phase.load() != CoopBattlePhase::Idle)
+        readWaitingLeave();
 
     // Drop packets from the old peer before the host relists or the client
     // returns to menus. This matches a fresh process start more closely.
-    // resetAuthority=false on the mid-Active-battle spare path
-    // (see sparePeerAbsentUdp above). stopUdpPeer()'s
-    // later clear keeps the authority too while udpPausedBattleHeld().
-    // The UDP twin of disconnectTCP()'s battle_leave peek. A
-    // battle_leave still queued (mutex-guarded) would be wiped by the
-    // clear below before onTCPMessage() saw it: read it on the way past.
-    if (sparePeerAbsentUdp)
-        readWaitingLeave();
-    // coop: record a fresh co-op battle start in flight before the clear below resets
-    // it, so the main thread's disconnectTCP() still unwinds it as a failed start (the TCP path reads it before its reset).
-    if (connectionTCP::getServerOwner() && onConnect != -1)
-        CoopHandshake::latchFreshStartLostUdp();
-    // A client resets only the packet queues here (this can be the UDP ping
-    // thread): its battle state is the main thread's, and the main thread's
-    // disconnectTCP resets it once it sees onConnect -2 below.
-    if (connectionTCP::getServerOwner())
-        clearNetworkSessionQueues(!sparePeerAbsentUdp);
-    else
-        clearNetworkTransportQueues();
-    if (sparePeerAbsentUdp)
-    {
-        coopBattleAuthority().peerAbsent = true;
-        if (udpRejoinLost)
-            CoopHandshake::coopRestorePauseAfterLostRejoin(); // coop
-    }
+    // Only the packet queues: this runs on the UDP monitor thread, and the battle is the
+    // game thread's, whose disconnectTCP() pauses or ends it once it sees onConnect -2 below.
+    clearNetworkTransportQueues();
 
     // Called by connectionUDP glue when the UDP worker stops by itself. This
     // covers both a graceful F_CLOSE and a forced client shutdown detected by
