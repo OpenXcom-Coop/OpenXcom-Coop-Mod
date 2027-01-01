@@ -3845,6 +3845,7 @@ void baseEquipMarkName(Soldier* s)
 // SHARED: one entry per type for both players, every craft of the type is reset, last write wins.
 // Separate: the entry is the sending player's own. Only that player's crafts are reset; the machine of that player writes it in the
 // world's own map, and a non-host player's entry is also kept in its profile (both machines hold the profile, the host's save keeps it).
+// A client keeps the host's entry in the host's profile, to know where a crew stands in a craft at the host's base.
 bool craftDeploymentValidate(Game* game, const Json::Value& payload, Base* /*base*/, int seat,
                              int64_t& cost, std::string& failReason)
 {
@@ -3884,7 +3885,7 @@ void craftDeploymentApply(Game* game, Json::Value& payload, Base* /*base*/, int 
 	const bool profiles = sg->isSeparateCoopCampaign();
 	if (!profiles || seat == connectionTCP::localSeat())
 		write(sg->getCustomRuleCraftDeployments());
-	if (profiles && seat > 0)
+	if (profiles && (seat > 0 || !connectionTCP::getServerOwner()))
 	{
 		SeparateEcon::CampaignData& campaign = sg->getSeparateCampaign();
 		campaign.ensurePlayers(std::vector<std::string>{ owner });
