@@ -6,6 +6,7 @@ whose connection is silent is that player: the host lets go of the old connectio
   two      two players on the globe, player 2's game is killed and joins again at once: same seat, one world
   three    the same with three, in a battle: player 3's game is killed. Player 2 stays and loads nothing
   hangs    player 3's game stands still instead, and a new game joins under its name. The old one reads that it is out
+  no_click two players in a battle: nobody presses anything, and both stand on the battlefield again. Over TCP too
   taken    the player is there and its connection is not silent: "already in use", and nothing changes for anybody
 
 Run:  python tools/coop_test/test_back_at_once.py [row ...]
@@ -86,6 +87,20 @@ def row_hangs(r, row):
         L.battle_equal(r, row + "-still", p)
 
 
+def row_no_click(r, row):
+    for transport in ("udp", "tcp"):
+        with party.Party("at_once_click", players=2, transport=transport) as p:
+            p.start_battle(seed=1)
+            L.pin_aliens(p)
+            p.drop(1)
+            p.rejoin(1, wait=False)
+            there = L.wait(lambda: all(session.top_state(gc) == "BattlescapeState" for gc in p.all), 25.0, 0.1)
+            time.sleep(1.5)     # no window comes after it
+            r.cell("%s-%s" % (row, transport), there and all(session.top_state(gc) == "BattlescapeState" for gc in p.all),
+                   {p.seat_of(gc): L.stack(gc) for gc in p.all})
+            L.battle_equal(r, "%s-%s" % (row, transport), p)
+
+
 def row_taken(r, row):
     with party.Party("at_once_taken", players=GAMES, transport="udp") as p:
         p.start_battle(seed=1)
@@ -99,7 +114,7 @@ def row_taken(r, row):
         L.battle_equal(r, row, p)
 
 
-ROWS = {"two": row_two, "three": row_three, "hangs": row_hangs, "taken": row_taken}
+ROWS = {"two": row_two, "three": row_three, "hangs": row_hangs, "no_click": row_no_click, "taken": row_taken}
 
 
 def main():

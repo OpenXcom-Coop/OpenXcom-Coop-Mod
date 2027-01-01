@@ -34255,7 +34255,7 @@ void offerRejoinBattle(Game* game, int seat, bool resync)
 	else
 	{
 		// The battle stays Active for the others, and nobody acts in it while somebody is missing or loads (peerAbsent).
-		// The aliens' knowledge of the map is in no copy: it is the first event behind this one.
+		// The aliens' knowledge of the map and the explored empty tiles are in no copy: they are the first events behind this one.
 		const PendingHost kept = g_pendingHost;
 		g_pendingHost = pending;
 		coopSendStartOffer(seat, true);
@@ -38479,12 +38479,9 @@ static bool coopMayBeBack(const CoopReceived& greeting)
 	if (old == 0) // it has ended, and the game reads that in a moment
 		return waits < 2 * CoopLines::REPLACED_MS;
 	const unsigned silent = CoopLines::silence(seat);
-	if (silent > CoopLines::REPLACED_MS)
-	{
+	if (silent > CoopLines::REPLACED_MS && CoopLines::lose(old))
 		Log(LOG_INFO) << "[coop-net] " << CoopPlayers::name(seat) << " (seat " << seat << ") is back, and nothing came over the old connection for "
 			<< silent << " ms: it has ended";
-		CoopLines::lose(old);
-	}
 	return silent >= waits;
 }
 
@@ -38936,7 +38933,9 @@ void connectionTCP::updateCoopTask()
 				continue;
 			}
 			// The last player's connection has ended, and the host reads that in the next frame: the greeting of the next one waits for it.
-			if (received.seat < 0 && onTcpHost && (onConnect != 1 || coopMayBeBack(received)))
+			// In a battle it waits for the host's waiting window too, which opens when the running action has ended.
+			if (received.seat < 0 && onTcpHost && (onConnect != 1 || coopMayBeBack(received)
+				|| (g_coopPauseModalPending && CoopLines::greetingAge(received.line) < 2 * CoopLines::REPLACED_MS)))
 			{
 				std::lock_guard<std::mutex> lock(g_rxHoldMutex);
 				g_rxHold.emplace_back(std::move(received));

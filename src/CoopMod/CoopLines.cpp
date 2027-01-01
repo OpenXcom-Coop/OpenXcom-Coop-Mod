@@ -313,11 +313,14 @@ void drop(unsigned number)
 		line->end = true;
 }
 
-void lose(unsigned number)
+bool lose(unsigned number)
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
-	if (Line* line = find(number))
-		line->end = line->lost = true;
+	Line* line = find(number);
+	if (!line || line->lost)
+		return false;
+	line->end = line->lost = true;
+	return true;
 }
 
 unsigned silence(int seat)
