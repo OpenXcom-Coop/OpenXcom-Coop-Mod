@@ -34,7 +34,9 @@
 #include "../Savegame/Ufo.h"
 #include "../Interface/TextList.h"
 #include "GeoscapeState.h"
+#include "../CoopMod/CoopSide.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/connectionTCP.h"
 #include "../Mod/RuleUfo.h"
 #include "../Engine/Action.h"
 #include "../Engine/RNG.h"
@@ -45,6 +47,22 @@
 
 namespace OpenXcom
 {
+
+namespace
+{
+
+// coop: the seat that chooses in a base defence of a PvP campaign: the base's owner when that player plays X-COM,
+// else the first X-COM player.
+int xcomChooser(const SavedGame* save, const Base* base)
+{
+	const std::vector<int> xcom = CoopSide::seatsOnSide(save, CoopSide::Side::Xcom);
+	for (int seat : xcom)
+		if (!base->getOwnerPlayerName().empty() && base->getOwnerPlayerName() == connectionTCP::seatName(seat))
+			return seat;
+	return xcom.empty() ? 0 : xcom.front();
+}
+
+}
 
 /**
  * Initializes all the elements in the Base Defense screen.
@@ -89,9 +107,9 @@ BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, b
 		_view.defenseTypes.push_back(def->getRules()->getType());
 	}
 	_view.gravShields = base->getGravShields();
-	_view.xcomSeat = _game->getSavedGame()->pvpOneWorldAlienHere() ? 1 : 0;
+	_view.xcomSeat = xcomChooser(_game->getSavedGame(), base);
 	_shared = shared;
-	_chooser = !shared || _view.xcomSeat == 0;
+	_chooser = !shared || _view.xcomSeat == connectionTCP::localSeat();
 
 	buildWindow();
 
@@ -150,7 +168,7 @@ BaseDefenseState::BaseDefenseState(GeoscapeState *state, const BaseDefenseView &
 	_thinkcycles = 0;
 	_view = view;
 	_shared = true;
-	_chooser = view.xcomSeat == 1;
+	_chooser = view.xcomSeat == connectionTCP::localSeat();
 
 	buildWindow();
 

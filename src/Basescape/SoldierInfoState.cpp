@@ -805,7 +805,8 @@ void SoldierInfoState::btnGiveUnitPress(Action *)
 	{
 		return;
 	}
-	if (CoopSide::pvpOneWorld(_game->getSavedGame())) return; // no gift to the opponent
+	if (CoopSide::pvpOneWorld(_game->getSavedGame())
+		&& !CoopSide::seatHasAlly(_game->getSavedGame(), connectionTCP::localSeat())) return; // no gift to an opponent
 	// Only living soldiers in a base can be transferred (not the memorial view).
 	if (!_soldier || _base == 0 || _soldier->getDeath())
 	{

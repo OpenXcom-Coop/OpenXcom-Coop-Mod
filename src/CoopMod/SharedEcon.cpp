@@ -2459,13 +2459,14 @@ void soldierRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*
 // local+broadcast path never reached the SHARED replica). Host validates + sets the
 // owner, broadcasts shared_apply; replicas adopt. Ownership move only - the soldier
 // stays in the one shared roster. Only the soldier's own player gives it away, at any base. The new owner is a player
-// of the campaign, and never the opponent of a PvP campaign.
+// of the campaign, and never an opponent of a PvP campaign.
 bool soldierGiftValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                          int64_t& cost, std::string& failReason)
 {
 	if (!base) { failReason = "base not found"; return false; }
 	const int newOwner = payload.get("newOwner", -1).asInt();
-	if (CoopSide::pvpOneWorld(game->getSavedGame()) || newOwner < 0 || newOwner >= connectionTCP::seatCount())
+	const bool opponent = CoopSide::pvpOneWorld(game->getSavedGame()) && !CoopSide::sameSide(game->getSavedGame(), seat, newOwner);
+	if (opponent || newOwner < 0 || newOwner >= connectionTCP::seatCount())
 		{ failReason = "STR_COOP_ACTION_REFUSED"; return false; }
 	int id = payload.get("soldierId", -1).asInt();
 	for (auto* s : *base->getSoldiers())
@@ -2627,9 +2628,9 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 		game->getLanguage()->getString(msgKey).arg(name),
 		game->getScreen()->getPalette(),
 		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color);
-	// The second player of a PvP campaign can have the attack alert open or queued on its geoscape when it plays X-COM:
-	// the notice queues behind it, so the alert is read first.
-	GeoscapeState* gs = save->pvpOneWorldAlienPeer() ? findGeoState(game) : nullptr;
+	// An X-COM player of a PvP campaign can have the attack alert open or queued on its geoscape: the notice queues
+	// behind it, so the alert is read first.
+	GeoscapeState* gs = CoopSide::pvpOneWorld(save) && !save->pvpOneWorldAlienHere() ? findGeoState(game) : nullptr;
 	if (gs) gs->popup(notice);
 	else game->pushState(notice);
 	g_baseLossNotice = notice; // an ending that arrives while it is open waits for its close
@@ -5938,9 +5939,9 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	}
 
 	// The alien player of a PvP campaign commands nothing in the X-COM world: the host refuses every command that
-	// arrives from it, whatever its screens allowed. A remote command always comes from the other player, so the side
-	// is the peer's, never the seat the message names.
-	if (pc.remote && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienPeer())
+	// arrives from it, whatever its screens allowed. The seat is the one of the connection the command came from, so
+	// a command of an X-COM player beside it passes.
+	if (pc.remote && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienSeat(pc.seat))
 	{
 		rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
 		setLastFail("alien player command refused");

@@ -75,6 +75,7 @@ std::string g_settings;
 std::string g_sent;
 /// TEST-ONLY
 bool g_autoReady = false;
+int g_teamPicks = 0; // counts the host's clicks that gave a player another team. The game mode can stay the same with them
 
 /// The host's battle settings under the lobby, or on top while the host is in them.
 NewBattleState *battleSettings(Game *game)
@@ -89,7 +90,7 @@ NewBattleState *battleSettings(Game *game)
 std::string settingsNow(Game *game)
 {
 	const CoopSession &session = connectionTCP::session;
-	std::string now = std::to_string(connectionTCP::_coopGamemode)
+	std::string now = std::to_string(connectionTCP::_coopGamemode) + " " + std::to_string(g_teamPicks)
 		+ " " + (session.customBattleCraftLocked ? std::to_string(session.customBattleCraftId) : "-");
 	if (session.lobbyMode == 0 && !session.customBattleResumePending)
 	{
@@ -393,6 +394,11 @@ bool everybodyReady(Game *game)
 	if (connectionTCP::getServerOwner() && beforeStart(game))
 		lookForChangedSettings(game);
 	return notReady().empty();
+}
+
+void teamPicked()
+{
+	++g_teamPicks;
 }
 
 bool settingsChanged()

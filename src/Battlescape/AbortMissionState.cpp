@@ -35,6 +35,8 @@
 #include "../Savegame/Tile.h"
 #include "../CoopMod/SharedEcon.h" // coop
 #include "../CoopMod/CoopArbiter.h" // coop
+#include "../CoopMod/CoopSide.h" // coop
+#include "../CoopMod/connectionTCP.h" // coop
 
 namespace OpenXcom
 {
@@ -163,6 +165,20 @@ AbortMissionState::AbortMissionState(SavedBattleGame *battleGame, BattlescapeSta
 	if (_battleGame->isPreview())
 	{
 		_txtAbort->setText(tr("STR_CRAFT_DEPLOYMENT_QUESTION"));
+	}
+	else if (connectionTCP::getCoopStatic() && CoopSide::thisMachinePlaysAliens(_game->getSavedGame()))
+	{
+		// coop: the aliens' player gives up here. The numbers are of X-COM's units, which it does not know.
+		_txtInEntrance->setVisible(false);
+		_txtInExit->setVisible(false);
+		_txtOutside->setVisible(false);
+		_txtAbort->setY(30);
+		_txtAbort->setX(16);
+		_txtAbort->setWidth(288);
+		_txtAbort->setHeight(66);
+		_txtAbort->setWordWrap(true);
+		_txtAbort->setVerticalAlign(ALIGN_MIDDLE);
+		_txtAbort->setText(tr("STR_COOP_ALIENS_SURRENDER_QUESTION"));
 	}
 
 

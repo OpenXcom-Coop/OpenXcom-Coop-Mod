@@ -63,9 +63,11 @@ enum UnitFaction : int; // Mod/Unit.h; forward-declared here the same way Mod/Ru
  *   2/3 (PvP) - the SAME generated battle (real X-COM soldiers +
  *     AlienDeployment-spawned aliens, exactly like SP - see pvp_fixture.py's
  *     "gamemode 2: host=XCOM, client=Alien" contract) is split by its
- *     EXISTING vanilla faction, never by soldier ownership: gamemode 2
- *     seats the FACTION_PLAYER group at seat 0 and the FACTION_HOSTILE group
- *     at seat 1; gamemode 3 inverts that (seat 0 hostile, seat 1 player).
+ *     EXISTING vanilla faction: the FACTION_PLAYER group goes to the X-COM
+ *     players, the FACTION_HOSTILE group to the alien players. Several X-COM
+ *     players command the soldiers they own, the first of them the rest;
+ *     several alien players get the aliens dealt rank by rank
+ *     (coopDealUnits()).
  *     Whichever seat ends up commanding the FACTION_HOSTILE group has its
  *     units' AI modules cleared (BattleUnit::setAIModule(nullptr)) - they
  *     are human-commanded from here on, not the alien-turn AI. Civilians
@@ -81,7 +83,7 @@ enum UnitFaction : int; // Mod/Unit.h; forward-declared here the same way Mod/Ru
  *     aliens against an AI-run X-COM squad. Every FACTION_HOSTILE-original
  *     unit becomes FACTION_PLAYER (AI module cleared), the first floor(N/2)
  *     of them in unit-list order seated to the client seat and the rest to
- *     seat 0; every
+ *     seat 0 (three and four players: dealt rank by rank); every
  *     FACTION_PLAYER-original unit becomes FACTION_HOSTILE and unseated (the
  *     host's alien-turn AI runs it); civilians stay unseated. Both seats map
  *     to FACTION_PLAYER.
@@ -135,8 +137,28 @@ int coopSeatForUnownedUnit(int faction);
  * with coopSeatForUnownedUnit() of its original faction; a non-player unit a seat now commands (a PvP
  * side's) also loses its AI module, as assignSeatsAndFactions() does at generation. Null, an already
  * seated unit and a unit of a faction no seat maps are left unchanged.
+ *
+ * With several players on one side of a battle with alien players, @a from says who made the unit: the unit it was
+ * converted from (a zombie goes to the player whose unit struck the victim last, a Chryssalid out of a zombie stays with
+ * the zombie's player) or the unit whose item made it. An alien that appears by itself goes to the alien player with the
+ * fewest living units.
  */
-void coopStampSpawnedUnitSeat(BattleUnit* unit);
+void coopStampSpawnedUnitSeat(BattleUnit* unit, const BattleUnit* from = nullptr);
+
+/**
+ * The faction of a unit that a rule creates in battle for the side the rule names. With every player on the aliens the
+ * aliens are the player faction and X-COM is the hostile one, so the two change places; else @a ruleFaction.
+ */
+UnitFaction coopSpawnFaction(UnitFaction ruleFaction);
+
+/**
+ * Deals units over the players of one side like cards: rank by rank, the highest rank number first, units of one rank in
+ * list order, and the next rank goes on with the seat after the last one.
+ * @param ranks The rank number of every unit.
+ * @param seats The seats that get units, in order.
+ * @return The seat of every unit, none for all when @a seats is empty.
+ */
+std::vector<int> coopDealUnits(const std::vector<int>& ranks, const std::vector<int>& seats);
 
 /**
  * The battle seat of a soldier that the player @a ownerPlayerId owns
@@ -209,7 +231,8 @@ void coopMergeGuestContributions(Game* game, Craft* craft);
  * a fresh id, setCoop(seat) / setOwnerPlayerId(seat) - assignSeatsAndFactions()
  * then seats its unit for that client - pushed onto @a base's roster and, with a
  * @a craft, onto it within that player's share of the craft (CraftSeats). A base
- * defense (no craft) keeps them in the base. HOST-ONLY, from
+ * defense (no craft) keeps them in the base. A squad whose player is on the
+ * aliens by now is left out. HOST-ONLY, from
  * NewBattleState::btnOkClick right before vanilla bgen.run(); a no-op when no
  * client chose a squad.
  */

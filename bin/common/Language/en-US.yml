@@ -346,6 +346,11 @@ en-US:
   STR_COOP_CHAT_SYSTEM: "System"
   # coop: over the owners' names in the list of bases that a transfer can go to.
   STR_COOP_PLAYER: "Player"
+  # coop: the chat of a game with teams. The first two stand in the empty input box and say who reads the next message;
+  # the third marks a line that only the own team reads: {0} = the writer's name.
+  STR_COOP_CHAT_TO_SIDE: "To your team... (TAB: to all)"
+  STR_COOP_CHAT_TO_ALL: "To all... (TAB: to your team)"
+  STR_COOP_CHAT_SIDE_LINE: "{0} (team)"
   # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
   STR_COOP_NAMES_LAST: "{0} and {1}"
   STR_COOP_NAMES_NEXT: "{0}, {1}"
@@ -382,6 +387,10 @@ en-US:
   STR_COOP_ALIEN_BRIEFING: "You command the aliens. Stop the X-COM squad.{NEWLINE}{NEWLINE}You win when every X-COM soldier is down or X-COM leaves the battle."
   # coop: the same player, when X-COM has aborted the mission.
   STR_COOP_XCOM_HAS_LEFT: "X-COM has left the battle."
+  # coop: X-COM's players of a PvP battle, when the alien side has given up.
+  STR_COOP_ALIENS_HAVE_SURRENDERED: "The aliens have surrendered."
+  # coop: the alien player's ABORT in a PvP battle, in place of "Abort Mission?".
+  STR_COOP_ALIENS_SURRENDER_QUESTION: "Surrender? X-COM wins the battle and captures your living aliens."
   # coop: a NEW co-op campaign lobby refuses the pick that would put both players on the Alien team.
   STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER: "There must be at least one player on the X-COM team for campaign games."
   # coop: a NEW Shared campaign lobby refuses a pick that would put either player on the Alien team.

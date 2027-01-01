@@ -928,7 +928,7 @@ void LobbyMenu::startCampaign()
 	_game->getSavedGame()->setCoopPlayers(players);
 	_game->getSavedGame()->dealSharedStartingSoldiers(); // now that the number of players is known
 	_game->getSavedGame()->setCoopSave(true);
-	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode);
+	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode, CoopSide::sessionList());
 	// coop: when the host plays the aliens on one world it owns no base. The new game's unplaced starting base leaves
 	// the world before the first save; the X-COM player's first base arrives from the client and month zero waits for it.
 	if (_game->getSavedGame()->pvpOneWorldAlienHere())
@@ -1179,6 +1179,12 @@ bool LobbyMenu::canOpenEquipCraft() const
 		return false;
 	}
 
+	// The craft is X-COM's: a player on the aliens has nobody to put on it.
+	if (CoopSide::mySide(nullptr) != CoopSide::Side::Xcom)
+	{
+		return false;
+	}
+
 	SavedGame *save = _game->getSavedGame();
 	if (!save || save->getBases()->empty()
 		|| !save->getBases()->front()
@@ -1413,91 +1419,34 @@ void LobbyMenu::lstSavesPress(Action* action)
 bool LobbyMenu::setPlayerTeam(int row, const std::string& team)
 {
 	{
-		auto connectedPlayer = _connectedPlayers;
-		int sel = row;
-		if (sel >= 0 && sel < (int)connectedPlayer.size())
-		{
-
-			if (!team.empty())
-			{
-				connectedPlayer[sel].team = team;
-			}
-			else if (connectedPlayer[sel].team == "XCOM")
-			{
-				connectedPlayer[sel].team = "Alien"; 
-			}
-			else
-			{
-				connectedPlayer[sel].team = "XCOM"; 
-			}
-
-		}
-		else
+		const auto& connectedPlayer = _connectedPlayers;
+		if (row < 0 || row >= (int)connectedPlayer.size())
 		{
 			return false;
 		}
 
-		bool isHostAlien = false;
-		bool isClientAlien = false;
-
-		for (const auto& player : connectedPlayer)
+		// Every row gives its player a side; the game mode sums them up. A row's number is its player's seat + 1. The
+		// sides come from the session: the text of the rows follows it once a second.
+		CoopSide::SeatSides sides;
+		bool anyAlien = false;
+		for (size_t i = 0; i < connectedPlayer.size(); ++i)
 		{
-			if (player.team == "XCOM")
-			{
-
-				if (player.id == 1)
-				{
-					isHostAlien = false; 
-				}
-				else
-				{
-					isClientAlien = false;
-				}
-
-			}
-			else
-			{
-
-				if (player.id == 1)
-				{
-					isHostAlien = true;
-				}
-				else
-				{
-					isClientAlien = true;
-				}
-
-			}
+			const int seat = connectedPlayer[i].id - 1;
+			bool alien = CoopSide::sideOf(nullptr, seat) == CoopSide::Side::Aliens;
+			if ((int)i == row)
+				alien = team.empty() ? !alien : team != "XCOM";
+			sides.set(seat, alien ? CoopSide::Side::Aliens : CoopSide::Side::Xcom);
+			anyAlien = anyAlien || alien;
 		}
-
-		// no mode = 0, PVE = 1, PVP = 2, PVP2 = 3, PVE2 = 4,
-		int current_gamemode = 0;
-
-		// PVE
-		if (isHostAlien == false && isClientAlien == false)
-		{
-			current_gamemode = 1;
-		}
-		// PVE2
-		else if (isHostAlien == true && isClientAlien == true)
-		{
-			current_gamemode = 4;
-		}
-		// PVP
-		else if (isHostAlien == false && isClientAlien == true)
-		{
-			current_gamemode = 2;
-		}
-		// PVP2
-		else if (isHostAlien == true && isClientAlien == false)
-		{
+		int current_gamemode = CoopSide::modeOf(sides);
+		// The host alone in the lobby on the Alien team: whoever joins plays X-COM.
+		if (current_gamemode == 4 && connectedPlayer.size() == 1)
 			current_gamemode = 3;
-		}
 
-		// coop: a Shared campaign is one X-COM world for both players, so a NEW Shared campaign lobby refuses every pick that
+		// coop: a Shared campaign is one X-COM world for all players, so a NEW Shared campaign lobby refuses every pick that
 		// would put a player on the Alien team: the row keeps its team, the game mode stays, nothing is sent, and a small
 		// dialog points to a Separate campaign. The campaign type is read as the lobby title reads it.
-		if (connectionTCP::session.lobbyMode == 1 && (isHostAlien || isClientAlien))
+		if (connectionTCP::session.lobbyMode == 1 && anyAlien)
 		{
 			int campaignType = connectionTCP::_lobbyCampaignType;
 			if (_game->getCoopMod()->getServerOwner() == true && _game->getSavedGame())
@@ -1513,11 +1462,11 @@ bool LobbyMenu::setPlayerTeam(int row, const std::string& team)
 		}
 
 		// coop: no PvE2 (game mode 4) campaigns - a NEW campaign lobby refuses the pick that would put
-		// both players on the Alien team: the row keeps its team, nothing is sent, and a small dialog says why. A Custom Battle lobby
+		// every player on the Alien team: the row keeps its team, nothing is sent, and a small dialog says why. A Custom Battle lobby
 		// (lobbyMode 0) keeps PvE2; a resume lobby never re-derives the mode from the teams (below).
 		if (connectionTCP::session.lobbyMode == 1 && current_gamemode == 4)
 		{
-			Log(LOG_INFO) << "[coop] campaign lobby: the second Alien pick is refused";
+			Log(LOG_INFO) << "[coop] campaign lobby: an Alien pick that leaves no X-COM player is refused";
 			_game->pushState(new CampaignTeamRefusedState("STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER"));
 			return true;
 		}
@@ -1535,12 +1484,13 @@ bool LobbyMenu::setPlayerTeam(int row, const std::string& team)
 		}
 		else
 		{
-			connectionTCP::_coopGamemode = current_gamemode;
+			CoopSide::setSession(current_gamemode, sides);
+			CoopLobby::teamPicked();
 		}
 
 		Json::Value root;
 		root["state"] = "change_team";
-		root["gamemode"] = connectionTCP::_coopGamemode;
+		CoopSide::writeMessage(root, nullptr);
 
 		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
 
@@ -1681,7 +1631,7 @@ void LobbyMenu::readPlayers()
 	{
 		const CoopPlayer player = CoopPlayers::player(seat);
 		_connectedPlayers.push_back(playerInfo{seat + 1, campaignSeatDisplayName(seat), pingText(player), !player.connected(),
-			player.side == 0 ? "XCOM" : "Alien", player.connected() ? CoopLobby::worthText(seat) : ""});
+			CoopSide::sideOf(nullptr, seat) == CoopSide::Side::Aliens ? "Alien" : "XCOM", player.connected() ? CoopLobby::worthText(seat) : ""});
 	}
 }
 
