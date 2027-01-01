@@ -50,7 +50,7 @@ XCOM, ALIEN = "XCOM", "Alien"
 NOT_IN_THE_LOBBY = ("other", "start", "cut", "settings")    # of the lobby's random actions
 LAST_PART = "STR_MARS_THE_FINAL_ASSAULT"
 ENDINGS = ("SlideshowState", "VideoState", "CutsceneState", "StatisticsState")      # of a campaign
-SEATS_ON_BOARD = 14
+SEATS_ON_BOARD, CREW_AT_LEAST = 14, 4
 THE_END = "the campaign is over"
 BACK_S = 120
 
@@ -399,14 +399,32 @@ class Evening(works.Run):
 
     # ---- the last battles -------------------------------------------------------------------------------------------
 
+    def people(self):
+        return {b["name"]: [s for s in b["soldiers"] if not s["dead"]]
+                for b in self.p.host.ok({"cmd": "get_soldiers"})["bases"]}
+
+    def more_people(self, base):
+        """New soldiers at this base, the same on every machine: of every X-COM player, or of the one whose base it is."""
+        p = self.p
+        for n in range(p.players):
+            if p.teams.get(n) == ALIEN or (self.kind == "separate" and base["ownerPlayerName"] != p.names[n]):
+                continue
+            for gc in reversed(p.all):
+                gc.ok({"cmd": "set_seed", "seed": self.seed + n})
+                gc.ok({"cmd": "spawn_soldier", "base": base["name"], "type": "STR_SOLDIER", "owner": n, "count": CREW_AT_LEAST})
+            self.write("%d new soldiers of seat %d at %s" % (CREW_AT_LEAST, n, base["name"]))
+        return self.people()
+
     def final(self):
-        """A Skyranger with a crew of everybody flies to Mars. Returns False when no base has a soldier."""
+        """A Skyranger with a crew of everybody flies to Mars. Returns False when X-COM has no base."""
         p, choice = self.p, random.Random("%s/final" % self.seed)
         p.slow_clock()
-        people = {b["name"]: [s for s in b["soldiers"] if not s["dead"]] for b in p.host.ok({"cmd": "get_soldiers"})["bases"]}
-        bases = [b for b in p.host.ok({"cmd": "geo_state"})["bases"] if people.get(b["name"])]
+        bases, people = p.host.ok({"cmd": "geo_state"})["bases"], self.people()
         if not bases:
             return False
+        if max(len(people.get(b["name"], ())) for b in bases) < CREW_AT_LEAST:      # too many were lost
+            people = self.more_people(max(bases, key=lambda b: len(people.get(b["name"], ()))))
+        bases = [b for b in bases if people.get(b["name"])]
         craft = [(len(people[b["name"]]), c["id"], b) for b in bases for c in b["crafts"] if c["type"] == "STR_SKYRANGER"]
         if not craft:       # all were lost: a new one at the base with most soldiers, on every machine
             base = max(bases, key=lambda b: len(people[b["name"]]))
@@ -487,7 +505,7 @@ def play(args, write):
                                                                time.monotonic() - write.began), flush=True)
             p.finish()
             if args.final and not run.final():
-                print("no final mission: no base has a soldier", flush=True)
+                print("no final mission: X-COM has no base", flush=True)
         except Exception as e:  # noqa: BLE001
             write(traceback.format_exc())
             if run:
