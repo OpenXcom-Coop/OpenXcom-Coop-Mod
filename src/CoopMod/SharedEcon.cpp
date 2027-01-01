@@ -12140,7 +12140,7 @@ void noteReportContext(Game* game)
 
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
-	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath, const std::string& reportId)
+	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath, const std::string& reportId, int seat)
 {
 	try
 	{
@@ -12163,6 +12163,7 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 		d["seq"] = seq;
 		d["kind"] = kind;
 		d["role"] = role ? role : "client"; // coop: the reporting machine's role
+		d["seat"] = seat; // coop: the player whose copy was wrong
 		if (!peerBundlePath.empty())
 			d["peerBundlePath"] = peerBundlePath;
 		if (!reportId.empty())
@@ -12820,7 +12821,8 @@ std::string worldSaveTextForReport(Game* game)
 }
 
 /// <user folder>/desync-reports/campaign-desync-<timestamp>.zip, patterned on writeDesyncBundle; empty on failure.
-std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId)
+std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId,
+	int seat)
 {
 	try
 	{
@@ -12839,6 +12841,7 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 		Json::Value d(Json::objectValue);
 		d["kind"] = "campaign";
 		d["role"] = role ? role : "client";
+		d["seat"] = seat; // the player whose copy was wrong
 		if (!reportId.empty())
 			d["reportId"] = reportId;
 		d["checksums"] = checksums;
@@ -12880,7 +12883,9 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now,
 	int seat)
 {
-	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId);
+	if (seat < 0 && CoopPlayers::mySeat() > 0)
+		seat = CoopPlayers::mySeat(); // a client reports its own copy
+	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId, seat);
 	if (path.empty())
 		return false;
 	std::ostringstream body;
@@ -12895,7 +12900,8 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	r.kind = CoopReport::Kind::WorldDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
-	if (seat > 0)
+	r.seat = seat;
+	if (seat > 0 && seat != CoopPlayers::mySeat())
 		r.player = CoopNames::ofSeats(game->getLanguage(), { seat });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
@@ -12903,9 +12909,9 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	// over once this machine has left the campaign (the main menu)
 	CoopReport::setPending(r, [game] { return game->getSavedGame() == nullptr; });
 	if (now == 0)
-		CoopReport::raisePending(game, CoopReport::Kind::WorldDesync, false);
+		CoopReport::raisePending(game, CoopReport::Kind::WorldDesync, false, seat);
 	else if (now > 0)
-		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true, seat);
 	return true;
 }
 

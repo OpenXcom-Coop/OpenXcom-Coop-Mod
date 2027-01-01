@@ -71,6 +71,7 @@ struct Report
 	std::string reportId;    ///< the desync's id, the same in both players' reports; empty for a crash
 	bool repaired = true;    ///< a desync: the automatic repair made both games match again
 	std::string player;      ///< a desync, on the host: the player whose copy was wrong; empty on that player's own machine
+	int seat = -1;           ///< a desync: the seat of the player whose copy was wrong; -1 = not known
 	std::string githubUrl;   ///< REPORT ON GITHUB: a prefilled new-issue page
 	Outcome outcome = Outcome::Pending;
 	bool sentByPlayer = false; ///< SEND ONCE sent it (the notice then does not say "automatically")
@@ -97,15 +98,18 @@ std::string relayUrl();
 /// The game version the relay prints, e.g. "2.0.290.0-nightly" (only [0-9A-Za-z._+-], as the relay accepts).
 std::string reportVersion();
 
-/// A desync report written on this machine whose repair has not finished: one per kind (battle, campaign),
-/// a newer one replaces it. @a over says its battle or campaign ended without a repair: once that has held for
+/// A desync report written on this machine whose repair has not finished: one per kind (battle, campaign) and per
+/// Report::seat, a newer one replaces it. @a over says its battle or campaign ended without a repair: once that has held for
 /// 2 s with the geoscape or the main menu on top, think() raises the report as not repaired. Any thread.
 void setPending(const Report& report, std::function<bool()> over);
-/// Raises the pending report of @a kind now; false when there is none. Main thread.
-bool raisePending(Game* game, Kind kind, bool repaired);
-/// Marks the pending report of @a kind settled, from any thread: think() raises it once the geoscape, a battle
-/// or the main menu is on top. No pending report: nothing happens.
-void settlePending(Kind kind, bool repaired);
+/// For raisePending() and settlePending(): the reports about every player's copy.
+const int EVERY_SEAT = -2;
+/// Raises the pending report of @a kind about the copy of @a seat now; false when there is none. When several match, the
+/// others are settled the same way and follow one after the other. Main thread.
+bool raisePending(Game* game, Kind kind, bool repaired, int seat = EVERY_SEAT);
+/// Marks the pending report of @a kind about the copy of @a seat settled, from any thread: think() raises it once the
+/// geoscape, a battle or the main menu is on top, one at a time. No pending report: nothing happens.
+void settlePending(Kind kind, bool repaired, int seat = EVERY_SEAT);
 /// A new desync id: 16 random hex digits. The detecting machine makes it, and both players' reports carry it.
 std::string newReportId();
 /// @a id cut to what a report id may hold (hex digits, at most 32); a peer's id is checked with it.

@@ -269,9 +269,12 @@ class Party:
         self.host.wait_for("%s in every lobby" % self.names[n], there, timeout=timeout, interval=0.1)
 
     def ready(self, *seats):
-        """Press READY for these players, without an argument for everybody whose lobby has the button."""
+        """Press READY for these players, without an argument for everybody whose lobby has the button. A game under test
+        presses it by itself, unless the test switched that off with auto_ready {on: false}."""
         for n in seats or [self.seat_of(gc) for gc in self.clients]:
             gc = self.seat(n)
+            if gc.cmd({"cmd": "press_ready", "on": True}).get("ok"):
+                continue
             ls = gc.cmd({"cmd": "lobby_state"})
             if ls.get("buttonVisible") and "READY" in str(ls.get("buttonText")).upper():
                 gc.ok({"cmd": "lobby_action"})
@@ -403,11 +406,12 @@ class Party:
         session.briefings_to_battlescape(self.host, self.clients)
         self.wait_battle_idle()
 
-    def land(self, crew, seed=None):
+    def land(self, crew, seed=None, enter=True):
         """Shared campaign: soldiers of the first base get their owners, {seat: how many}, dealt to the seats in turn, and
         board the Skyranger, the others stay at home. It lands at a terror site next to the base. Everybody ends on the
         battlescape, turn 1.
-        seed: the random numbers of the map. Returns {seat: [soldier numbers]}."""
+        seed: the random numbers of the map. enter=False: ends when the host has said yes to the landing, the others get
+        the battle. Returns {seat: [soldier numbers]}."""
         h = self.host
 
         def roster(gc):
@@ -435,13 +439,17 @@ class Party:
               "lowFuel": False, "lon": base["lon"] + 0.34, "lat": base["lat"] + 0.10})
 
         def arrived():
+            for gc in self.all:
+                geo.drain_popups(gc, interest=geo.popup("ConfirmLandingState"))
             if session.has_state(h, "ConfirmLandingState"):
                 return True
-            h.cmd({"cmd": "geo_set_speed", "idx": 2})
+            self.each({"cmd": "geo_set_speed", "idx": 1})
         h.wait_for("the question whether to land", arrived, timeout=90, interval=0.3)
         if seed is not None:
             h.ok({"cmd": "set_seed", "seed": seed})
         h.ok({"cmd": "confirm_landing"})
+        if not enter:
+            return out
         self.wait_all("everybody is in the battle", lambda gc: gc.cmd({"cmd": "battle_state"}).get("inBattle"), timeout=180)
         self.enter_battle()
         return out
@@ -551,6 +559,11 @@ class Party:
         if n not in self._links:
             raise ValueError("seat %d has no relay: Party(..., relay=(%d,))" % (n, n))
         return self._links[n]
+
+    def sent(self, n):
+        """(bytes from the host to this player, bytes from this player to the host) over a line with a relay."""
+        link = self._link(n)
+        return link.to_client, link.to_host
 
     def slow(self, n, delay_ms=0, bytes_per_s=0):
         """Hold every packet of this player that long in each direction. slow(n) takes it back."""
