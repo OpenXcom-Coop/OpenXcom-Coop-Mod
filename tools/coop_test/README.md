@@ -155,7 +155,7 @@ minutes. Start it by hand, no runner takes it. All orders and their answers are 
 - `test_save_many_players.py` - a campaign with three or four players is saved at a format of its own, two-player saves keep theirs.
 - `test_lobby_many_players.py` - four games: the same four rows on every machine, READY of each, who gets a window and who a chat line at a join, a leave and a return, and four names in the save.
 - `test_lobby_seat_moves.py` - three games: the middle player leaves the lobby and the last one moves to that place, READY and DETAILS go with the player.
-- `test_lobby_random_actions.py` - four games do random things in the lobby: join, leave, disappear, change sides and settings, READY, START, another save or kind of game. After each one all lists say the same, and START is there exactly when everybody is READY. Over TCP, UDP and a public room. The last line names the seed of the run.
+- `test_lobby_random_actions.py` - four games do random things in the lobby: join, leave, disappear, change sides and settings, READY, START, another save or kind of game. After each one all lists say the same, and START is there exactly when everybody is READY. A short run over TCP and in a public room. `test_lobby_random_actions_udp.py` is the same over direct UDP. A long one by hand: `test_lobby_random_actions.py tcp udp room --actions 200 --seed 5`. The last line names the seed of the run.
 - `test_solo_battle_many_players.py` - three games: a custom battle that the host began alone goes on with three, the soldiers are dealt at CONTINUE BATTLE, every joined player walks one.
 - `test_battle_save_many_players.py` - three games: the save of a custom battle names its players, and goes on only with them, each with the own soldiers.
 - `test_resume_many_players.py` - three games, Shared and Separate: the resumed lobby waits for everybody of the save and refuses a stranger and a name that is taken.
@@ -430,7 +430,7 @@ finally:
 | `test_separate_owner_notices.py` | fuel, craft ready and dogfight notices reach the owner of the base or craft; the buttons of the "we can now ..." windows open an own base; the monthly psi training window lists own soldiers only |
 | `test_partner_mark_in_base.py` | a player's "+" on the partner's geoscape sits on BASES while that player is in a base, also when a notification, the Intercept window or an event opened the base screen (SHARED, UDP) |
 
-The 40K/ROSIGMA tests and `test_separate_campaign_parallel_resume_selection.py` (needs a SAVE argument) are local-only: `local_only_tests.json` keeps them out of every runner's discovery, and without their mods or save they exit non-zero with a "needs ... at <path>" message.
+The 40K/ROSIGMA tests are local-only: `local_only_tests.json` keeps them out of every runner's discovery, and without their mods they exit non-zero with a "needs ... at <path>" message.
 
 #### PvP campaigns
 

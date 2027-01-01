@@ -258,7 +258,7 @@ CrewLockState::CrewLockState(const std::vector<std::string> &names, SDL_Color *p
 
 	_txtMessage->setAlign(ALIGN_CENTER);
 	_txtMessage->setVerticalAlign(ALIGN_MIDDLE);
-	_txtMessage->setWordWrap(true);
+	_txtMessage->setWordWrap(true, false, true); // a name stays whole, also one with a hyphen
 	CrewLock::write(_txtMessage, _game->getLanguage(), "STR_COOP_CREW_LOCKED_IN", names);
 
 	_btnOk->setText(tr("STR_OK"));

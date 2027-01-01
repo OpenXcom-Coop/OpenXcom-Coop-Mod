@@ -6,6 +6,9 @@ ever in "Waiting for all players to place their bases".
 
   host_waits    the host has placed its base and waits for the second player's.
   host_places   the host is still placing its own base when the second player drops, and goes on after the return.
+  client_placed the second player has placed its base and drops while the host still places its own. It comes back, the host
+                can place its base and no window lies over that, and the second player reads that the host's base is missing.
+                Without that the host got one "Save failed (MEMORY)" after the other, and the campaign never began.
 
 Every cell prints EVIDENCE and PASS / FAIL. Both rows run after a failure. Exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_rejoin_first_base.py [row ...]
@@ -21,7 +24,7 @@ import session  # noqa: E402
 import test_rejoin_globe_screens as RG  # noqa: E402
 from harness import GameClient, LAND_LAT, LAND_LON, make_user_dir  # noqa: E402
 
-KEYS = {"host_waits": "48647", "host_places": "48648"}
+KEYS = {"host_waits": "48647", "host_places": "48648", "client_placed": "48649"}
 cell, wait = RG.cell, RG.wait
 
 
@@ -49,7 +52,61 @@ def to_first_base(host, client, key):
         gc.wait_for(gc.name + " base placement", lambda gc=gc: session.has_state(gc, "BuildNewBaseState"))
 
 
+def both_bases(g, name):
+    """the host presses BEGIN: both are on the globe and both worlds have both bases"""
+    host = g.host
+
+    def begun():
+        for gc in (host, g.client):
+            if D.top(gc) == "Profile":
+                gc.cmd({"cmd": "profile_ok"})
+        q = host.cmd({"cmd": "coop_dialog_info"})
+        if q.get("code") in (60, 62) and q.get("backVisible"):
+            host.cmd({"cmd": "coop_dialog_back"})
+        return D.stk(host) == [RG.GLOBE] and D.stk(g.client) == [RG.GLOBE]
+    on = wait(begun, 60.0, 0.5)
+    bases = [sorted(b["name"] for b in SC.geo(gc)["bases"]) for gc in (host, g.client)]
+    cell(name + "-starts_with_both_bases", on and bases == [["ClientBase", "HostBase"]] * 2,
+         {"host": D.stk(host), "client": D.stk(g.client), "dialog": D.dlg(host), "bases": bases})
+
+
+def client_placed(name):
+    g = RG.Globe(KEYS[name])
+    host = g.host
+    try:
+        g.boot()
+        to_first_base(host, g.client, g.key)
+        g.client.ok({"cmd": "place_first_base", "lon": LAND_LON + 0.3, "lat": LAND_LAT, "name": "ClientBase"})
+        there = wait(lambda: "ClientBase" in [b["name"] for b in SC.geo(host)["bases"]], 30.0)
+        before = D.stk(host)
+        g.client.kill()
+        g.gone.append(g.client)
+        lost = wait(lambda: "reconnect" in (D.dlg(host).get("title") or ""), 30.0)
+        cell(name + "-waits", there and lost and D.stk(host) == before + ["CoopState"], {"host": D.stk(host), "dialog": D.dlg(host)})
+        g.client = GameClient("client2", 3, make_user_dir("rejoin_first_base_client2"))
+        g.client.spawn()
+        g.client.connect()
+        g.client.wait_for("main menu", lambda: session.has_state(g.client, "MainMenuState"), timeout=60)
+        g.client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": g.key, "player": "ClientPlayer"})
+
+        def free():
+            for gc in (host, g.client):
+                if D.top(gc) == "Profile":
+                    gc.cmd({"cmd": "profile_ok"})
+            return D.stk(host) == before and "HostPlayer" in (D.dlg(g.client).get("title") or "")
+        on = wait(free, 30.0, 0.2)
+        time.sleep(3.0)     # its game asks for the world again every two seconds
+        cell(name + "-the_host_can_place", on and D.stk(host) == before, {"host": D.stk(host), "dialogs": [D.dlg(host), D.dlg(g.client)]})
+        host_base(host)
+        both_bases(g, name)
+        g.end_row(name)
+    finally:
+        g.shut()
+
+
 def row(name):
+    if name == "client_placed":
+        return client_placed(name)
     g = RG.Globe(KEYS[name])
     host = g.host
     try:
@@ -74,19 +131,7 @@ def row(name):
         if name == "host_places":
             host_base(host)
         g.client.ok({"cmd": "place_first_base", "lon": LAND_LON + (0.3 if name == "host_places" else 0.0), "lat": LAND_LAT, "name": "ClientBase"})
-
-        def begun():
-            for gc in (host, g.client):
-                if D.top(gc) == "Profile":
-                    gc.cmd({"cmd": "profile_ok"})
-            q = host.cmd({"cmd": "coop_dialog_info"})
-            if q.get("code") in (60, 62) and q.get("backVisible"):
-                host.cmd({"cmd": "coop_dialog_back"})
-            return D.stk(host) == [RG.GLOBE] and D.stk(g.client) == [RG.GLOBE]
-        on = wait(begun, 60.0, 0.5)
-        bases = [sorted(b["name"] for b in SC.geo(gc)["bases"]) for gc in (host, g.client)]
-        cell(name + "-starts_with_both_bases", on and bases == [["ClientBase", "HostBase"]] * 2,
-             {"host": D.stk(host), "client": D.stk(g.client), "dialog": D.dlg(host), "bases": bases})
+        both_bases(g, name)
         g.end_row(name)
     finally:
         g.shut()

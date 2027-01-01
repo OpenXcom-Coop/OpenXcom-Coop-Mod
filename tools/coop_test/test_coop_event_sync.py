@@ -13,7 +13,8 @@ Fixture mod Coop_EventSync_Test:
   STR_COOP_EV_RANDOM_A/B month 0, 50/50 pick
   STR_COOP_EV_COND       month 1+, once STR_COOP_EV_TRIGGER is known, pays 100000
   STR_COOP_EV_COND_HOST  month 1+, once STR_COOP_EV_TRIGGER_HOST is known, pays 100000
-Each event grants its own STR_*_TOPIC research. Delays are 1440 + random(20000)
+Each event grants its own STR_*_TOPIC research, which both machines write into
+the campaign's research diary once. Delays are 1440 + random(20000)
 minutes; rows that need a fire shorten the host's countdown.
 
 Session 1 (Shared Research on):
@@ -234,11 +235,22 @@ def fire(host, client, name, row, shared):
     hs, cs = schedule(host), schedule(client)
     if hs != cs:
         problems.append(f"pending events host={hs} client={cs}")
+    hd, cd = diary(host), diary(client)
+    if topic not in [entry[0] for entry in hd]:
+        raise Inconclusive(f"{row}: {topic} is not in the host's research diary: {hd}")
+    if hd != cd:
+        problems.append(f"research diary host={hd[-4:]} client={cd[-4:]}")
     restreams = requests(client) - r0
     if restreams:
         problems.append(f"the replica needed {restreams} world restream(s)")
     return (not problems, f"owner={owner} " + ("; ".join(problems) if problems else
                                                f"popups={seen}"))
+
+
+def diary(gc):
+    """(topic, date, source) of every entry of the research diary on THIS machine, oldest first."""
+    return [(e["name"], e["date"], e["sourceName"])
+            for e in gc.ok({"cmd": "research_probe", "tail": 999})["diary"]["tail"]]
 
 
 def schedule(gc):

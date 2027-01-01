@@ -22,6 +22,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "../Engine/Unicode.h"
 
 namespace OpenXcom
 {
@@ -61,6 +62,7 @@ class ChatMenu
 	const std::vector<ChatMessage>& getMessages() const;
 	// coop: top and height of every line in the open window, as drawn last (the chat_lines probe)
 	const std::vector<std::pair<int, int> >& getDrawnLines() const { return _drawn; }
+	const std::vector<std::vector<std::string> >& getDrawnRows() const { return _drawnRows; }
 	// coop: this player says it: a line here and a message to the other players, or to those of its side only
 	void say(const std::string& text, bool toSide);
 	// coop: a local system line (the synced-option change), stamped with this machine's time
@@ -79,12 +81,15 @@ class ChatMenu
 	OpenXcom::Font* _font;
 	OpenXcom::Game* _game;
 	/// Where the next letter goes.
-	struct Pen { int x, y; };
+	struct Pen { int x, y; std::vector<std::string>* rows; }; // rows: what stands in each row, nullptr = nobody asks
 	void drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth);
 	void drawText(SDL_Surface* screen, const std::string& text, Pen& pen, int left, int maxWidth, const SDL_Color* colors = nullptr);
-	int drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTime, int x, int y, int maxWidth);
+	int drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTime, int x, int y, int maxWidth,
+		std::vector<std::string>* rows = nullptr);
 	int rowHeight() const;
 	std::vector<std::pair<int, int> > _drawn; // top and height of every line in the window, as drawn last
+	std::vector<std::vector<std::string> > _drawnRows; // the rows of each of these lines
+	bool wordFits(const UString& text, size_t word, int x, int right) const;
 	std::string getCurrentTime();
 	std::string senderText(const ChatMessage& msg) const;
 };
