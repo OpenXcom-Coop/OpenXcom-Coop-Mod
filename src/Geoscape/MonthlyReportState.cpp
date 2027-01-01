@@ -253,7 +253,7 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 	{
 		// The host already credited every wallet with its share (settleSeparateMonth)
 		// and the client adopted those wallets. Show this player's share only.
-		const size_t players = std::max<size_t>(1, _game->getSavedGame()->getCoopPlayers().size());
+		const size_t players = std::max<size_t>(1, _game->getSavedGame()->economyPlayers().size());
 		performanceBonus = performanceBonus / static_cast<int>(players);
 	}
 	if (performanceBonus > 0)
@@ -774,7 +774,7 @@ void MonthlyReportState::calculateChanges()
 void MonthlyReportState::settleSeparateMonth()
 {
 	SavedGame* save = _game->getSavedGame();
-	const std::vector<std::string>& players = save->getCoopPlayers();
+	const std::vector<std::string> players = save->economyPlayers();
 	const int performanceBonus = _game->getMod()->getPerformanceBonus(_ratingTotal);
 	if (performanceBonus > 0 && !players.empty())
 	{
