@@ -455,8 +455,10 @@ class Evening(works.Run):
         return True
 
     def to_the_menu(self, gc):
-        """From the last pictures of the campaign."""
+        """From the last pictures of the campaign. The host looks at them until everybody has them: its way out ends the line."""
         top = session.top_state(gc)
+        if gc is self.p.host and any(session.top_state(c) == MAP for c in self.p.clients):
+            return False
         if top == "StatisticsState":
             gc.cmd({"cmd": "click_widget", "match": "OK"})
         elif top == fights.PAGE:
