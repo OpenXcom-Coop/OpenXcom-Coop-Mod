@@ -18,7 +18,6 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopAbsence.h"
-#include "BattleAuthority.h"
 #include "CoopNames.h"
 #include "CoopPlayers.h"
 #include "CoopState.h"
@@ -149,9 +148,6 @@ void CoopAbsence::pump(Game *game, bool quiet)
 	}
 	const CoopAbsent absent = waitedFor(); // in every frame, so that nobody's leaving is missed
 	if (absent.empty() || !quiet || !connectionTCP::getCoopStatic() || !CoopPlayers::player(seat).playing() || topIsBusy(game))
-		return;
-	// a Custom Battle is over on its result page: each player closes that page and leaves, and nobody waits
-	if (!game->getCoopMod()->getCoopCampaign() && coopBattleAuthority().phase.load() != CoopBattlePhase::Active)
 		return;
 	for (State *state : game->getStates())
 	{
