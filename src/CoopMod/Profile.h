@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 /*
  * Copyright 2010-2016 OpenXcom Developers.
  *
@@ -45,7 +46,8 @@ class Profile : public State
 	Window *_window;
   public:
 	/// Creates the Profile state.
-	Profile();
+	/// @a joined: on the host, the player who has joined.
+	explicit Profile(const std::string& joined = std::string());
 	/// Cleans up the Profile state.
 	~Profile();
 	/// Handler for the OK button (public so test automation can invoke it).

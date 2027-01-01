@@ -95,6 +95,8 @@ public:
     bool isRunning() const { return _running.load(); }
     bool isPeerReady() const { return _peerReady.load(); }
     uint64_t currentRttMs() const { return _rttMs.load(); }
+    // Whether a packet comes from somebody who looks for this session. It is no proof that the sender has the key.
+    static bool looksForSession(const unsigned char* data, size_t len, uint64_t sessionId);
     // Why Config::link ended, or "" when something else ended the session. Read it once isRunning() is false.
     std::string whyLinkEnded() const { return _running.load() ? std::string() : _whyLinkEnded; }
 

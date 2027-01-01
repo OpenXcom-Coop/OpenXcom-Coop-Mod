@@ -917,6 +917,14 @@ void disconnectRendezvousUdp(bool ownLeave)
     // A host that leaves in the moment in which the other player is lost opens no room for the next one.
     const bool remotePeerLeftHostAlive = !ownLeave && connectionTCP::getServerOwner() && onConnect == -2;
 
+    if (remotePeerLeftHostAlive && udpHostStays())
+    {
+        // what brings the players goes on
+        resetLobbyStateAfterRemoteDisconnect();
+        coopSession = false;
+        return;
+    }
+
     cancelRendezvousOperations();
     stopUdpPeer();
 
@@ -1003,6 +1011,14 @@ void handleUdpRemotePeerLost()
     // run from the UDP monitor thread; stopUdpPeer() would try to join itself.
     if (connectionTCP::getServerOwner() && onConnect != -1)
     {
+        if (udpHostStays())
+        {
+            // The next player comes the same way as this one did.
+            onConnect = -2;
+            resetLobbyStateAfterRemoteDisconnect();
+            coopSession = false;
+            return;
+        }
         // Host stays alive and relists the room for another player.
         g_rendezvousFlowActive.store(true);
         onConnect = -2;
