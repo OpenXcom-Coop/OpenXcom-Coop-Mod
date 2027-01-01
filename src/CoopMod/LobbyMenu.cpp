@@ -1500,6 +1500,7 @@ bool LobbyMenu::setPlayerTeam(int row, const std::string& team)
 		else
 		{
 			CoopSide::setSession(current_gamemode, sides);
+			CoopLobby::teamPicked();
 		}
 
 		Json::Value root;
@@ -1728,7 +1729,7 @@ void LobbyMenu::think()
 			const CoopPlayer player = CoopPlayers::player(seat);
 			if (player.connected() && player.state != CoopPlayerState::Joining)
 				_connectedPlayers.push_back(playerInfo{seat + 1, player.name, std::to_string(std::max(0, player.pingMs)), false,
-					player.side == 0 ? "XCOM" : "Alien", ""});
+					CoopSide::sideOf(nullptr, seat) == CoopSide::Side::Aliens ? "Alien" : "XCOM", CoopLobby::worthText(seat)});
 		}
 
 		_lstPlayers->clearList();

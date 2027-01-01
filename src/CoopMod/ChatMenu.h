@@ -49,8 +49,6 @@ class ChatMenu
 	// coop: with players on both sides and an ally here, a message goes to the own side or to everybody (TAB). Else to everybody
 	bool hasSides() const;
 	bool writesToSide() const;
-	// coop: sends a line as the input box does, without the window
-	void say(const std::string& text);
 	void clearMessages();
 	void drawMiniChat(SDL_Surface* screen);
 	void updateMiniChat();

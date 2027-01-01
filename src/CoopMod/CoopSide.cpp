@@ -27,6 +27,38 @@ SeatSides listOrMode(const SeatSides& list, int gamemode)
 	return !list.empty() && modeOf(list) == gamemode ? list : sidesOfMode(gamemode);
 }
 
+/// While the lobby still waits for players: whoever joins gets the side that the game mode gives its seat, and when somebody
+/// leaves, the ones behind move up with their sides. Every machine does this for itself, with the same result.
+void followPlayers(const CoopPlayerEvent& event)
+{
+	const bool joined = event.kind == CoopPlayerEvent::Joined;
+	const int mode = connectionTCP::_coopGamemode;
+	if ((!joined && event.kind != CoopPlayerEvent::Left) || mode < 2
+		|| connectionTCP::session.lobbyMode == 2 || connectionTCP::session.customBattleResumePending)
+		return;
+	SeatSides list = listOrMode(g_sessionList, mode);
+	if (joined)
+	{
+		if (list.of(event.seat) == Side::None)
+			list.set(event.seat, sidesOfMode(mode).of(event.seat));
+		setSession(mode, list);
+		return;
+	}
+	if (CoopPlayers::player(event.seat).state == CoopPlayerState::Gone)
+		return; // the game runs, and the place stays that player's
+	const int left = static_cast<int>(CoopPlayers::seats().size());
+	SeatSides now;
+	for (int seat = 0; seat < left; ++seat)
+		now.set(seat, list.of(seat < event.seat ? seat : seat + 1));
+	// a host who is alone again keeps the game mode for the next one
+	if (left < 2)
+		setSession(mode);
+	else
+		setSession(modeOf(now), now);
+}
+
+const bool g_heardPlayers = (CoopPlayers::listen(followPlayers), true);
+
 Side sideFromName(const std::string& name)
 {
 	if (name == sideName(Side::Xcom))
