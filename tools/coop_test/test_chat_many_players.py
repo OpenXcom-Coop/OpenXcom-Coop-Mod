@@ -9,6 +9,8 @@ Four games in the lobby of a custom battle. One line per row.
             reaches player 2 and nobody else. The same with the switch "to all" reaches everybody
   gone      player 3 leaves: the others still hear each other. The two other joined players have one line that says so, the
             host has a window instead
+  typed     player 2 writes to its ally on the alien side, and the ally leaves before the line is sent. The line stays with
+            player 2, the host's side does not get it. The next line goes to everybody
 
 Exit 0 only when every row passes, else 1."""
 
@@ -20,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 
 GAMES = 4
+ENTER = 13
 
 
 class Bad(Exception):
@@ -114,12 +117,33 @@ def gone(p):
         holds(p, "still here %d" % n, rest, n, seat=place)
 
 
+def typed(p):
+    writer, ally = 1, 3
+    p.set_teams({n: "Alien" for n in (writer, ally)})
+    gc = p.seat(writer)
+
+    def press(*keys):
+        for key in keys:
+            gc.ok({"cmd": "inject_input", "kind": "key", "key": key, "unicode": key})
+    gc.ok({"cmd": "chat_open", "on": True})
+    press(*map(ord, "ambush"))
+    time.sleep(0.5)
+    p.leave(ally)
+    gc.wait_for("the line that says who left", lambda: any(m["text"] == p.names[ally] + " has left the server" for m in lines(gc)) or None,
+                timeout=10)
+    press(ENTER)
+    holds(p, "ambush", [writer], writer)
+    press(*map(ord, "hello"), ENTER)
+    holds(p, "hello", [0, writer], writer)
+    gc.ok({"cmd": "chat_open", "on": False})
+
+
 def main():
     wrong = []
     with party.Party("chatmany", players=GAMES) as p:
         p.lobby("battle")
-        for row in (once, long, teams, gone):
-            if p.players < 3 and row in (teams, gone):
+        for row in (once, long, teams, gone, typed):
+            if p.players < 3 and row in (teams, gone, typed):
                 continue
             t0, why = time.time(), ""
             try:
