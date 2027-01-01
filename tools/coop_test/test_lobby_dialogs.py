@@ -30,6 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, shutdown_clients, LAND_LON, LAND_LAT
 import session
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 HOST_LON, HOST_LAT = 0.35, 0.85
 
 WAIT_BASES_MSG = "Waiting for ClientPlayer\nto place a base..."
@@ -247,6 +249,7 @@ def test_rejoin_hold_and_freeze():
         # registered client rejoins from a fresh process + empty dir
         client2 = GameClient("client", 48726, make_user_dir("dlg4_client2"))
         client2.spawn(); client2.connect()
+        session.keep_waiting(host)
         client2.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": "47912", "player": "ClientPlayer"})
 
         # bug 4: after loading its world, the client holds with the resume message

@@ -125,6 +125,8 @@ def world_dump(gc):
             # kinematics excluded (snapshot-driven); identity + status compared.
             "crafts": sorted(
                 (c["id"], c["type"], c["status"], c["weapons"]) for c in b["crafts"]),
+            # the tanks aboard, each with its player
+            "vehicles": sorted((c["id"], c["type"], sorted(c["vehicles"])) for c in b["crafts"] if c.get("vehicles")),
             # `spent` excluded: progress is daily-granular via day_tick.
             "research": sorted(
                 (r["name"], r["assigned"], r["cost"]) for r in b["research"]),

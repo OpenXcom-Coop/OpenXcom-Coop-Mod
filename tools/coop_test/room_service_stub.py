@@ -9,8 +9,10 @@ direct for the one between the players. relay_log has what went over the relay."
 
 import base64
 import hashlib
+import heapq
 import json
 import os
+import queue
 import random
 import re
 import secrets
@@ -133,13 +135,59 @@ def refuse(status, error, **more):
     return status, dict(error=error, **more)
 
 
+class Line:
+    """A player's own connection to the internet, for everything that player sends and gets. All values may change at any time.
+    A packet needs `delay_s` and up to `jitter_s` more, the share `loss` of them is lost, `bytes_per_s` is the speed each way
+    (0 = no limit), and what would have to wait longer than `queue_s` for a full line is lost too. cut: nothing passes."""
+
+    def __init__(self, delay_s=0.0, loss=0.0, jitter_s=0.0, bytes_per_s=0, queue_s=1.0, seed=1):
+        self.delay_s, self.loss, self.jitter_s, self.bytes_per_s, self.queue_s = delay_s, loss, jitter_s, bytes_per_s, queue_s
+        self.cut, self.passed, self.lost, self.sent = False, 0, 0, [0, 0]
+        self._random, self._free, self._last, self._lock = random.Random(seed), [0.0, 0.0], [0.0, 0.0], threading.Lock()
+
+    def through(self, size, start, out, tcp=False):
+        """When a packet that starts at `start` is through, None when it is lost. out: the player sends it. tcp: a lost one
+        is sent again and holds up all that follow, and nothing overtakes."""
+        with self._lock:
+            begins = max(start, self._free[out])
+            unlucky = self._random.random() > (1 - self.loss) ** (size // 1400 + 1 if tcp else 1)
+            lost = unlucky if tcp else unlucky or self.cut or begins - start > self.queue_s
+            if lost:
+                self.lost += 1
+                if not tcp:
+                    return None
+            self._free[out] = begins + (size / self.bytes_per_s if self.bytes_per_s else 0.0)
+            self.passed += 1
+            self.sent[out] += size
+            due = self._free[out] + self.delay_s + self._random.random() * self.jitter_s
+            if lost:
+                due += 0.2 + 2 * self.delay_s
+            if tcp:
+                due = self._last[out] = max(due, self._last[out])
+            return due
+
+
+def over(lines, size, tcp=False):
+    """The same for a packet that passes several lines, each as (Line, out)."""
+    due = time.monotonic()
+    for line, out in lines:
+        due = line.through(size, due, out, tcp)
+        if due is None:
+            return None
+    return due
+
+
 class Forwarder:
     """A UDP address on 127.0.0.1 that stands in front of a player's: what arrives there reaches the player `delay_s`
-    later, and the share `loss` of it never does. Without a target it swallows everything."""
+    later, and the share `loss` of it never does. Without a target it swallows everything. lines: the lines of both
+    players in place of these two numbers, in the order in which a packet to the target passes them."""
 
-    def __init__(self, target=None, loss=0.0, delay_s=0.0, seed=1):
-        self.target, self.loss, self.delay_s, self.passed, self.lost = target, loss, delay_s, 0, 0
-        self._random, self._back, self._waiting = random.Random(seed), {}, []
+    def __init__(self, target=None, loss=0.0, delay_s=0.0, seed=1, lines=None):
+        self.target, self.passed, self.lost = target, 0, 0
+        line = Line(delay_s, loss, seed=seed)
+        self._there = lines or [(line, 0)]
+        self._home = [(one, 1 - out) for one, out in reversed(self._there)]
+        self._back, self._waiting, self._count = {}, [], 0
         self._front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._front.bind(("127.0.0.1", 0))
         self.port = self._front.getsockname()[1]
@@ -160,7 +208,8 @@ class Forwarder:
                     continue  # the other side's port is closed
                 if self.target is None:
                     continue
-                if self._random.random() < self.loss:
+                due = over(self._there if sock is self._front else self._home, len(data))
+                if due is None:
                     self.lost += 1
                     continue
                 self.passed += 1
@@ -170,17 +219,38 @@ class Forwarder:
                         out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                         out.bind(("127.0.0.1", 0))
                         self._back[out] = sender
-                    self._waiting.append((time.monotonic() + self.delay_s, out, data, self.target))
+                    to = self.target
                 else:
-                    self._waiting.append((time.monotonic() + self.delay_s, self._front, data, self._back[sock]))
+                    out, to = self._front, self._back[sock]
+                self._count += 1
+                heapq.heappush(self._waiting, (due, self._count, out, data, to))
             while self._waiting and self._waiting[0][0] <= time.monotonic():
-                _, out, data, to = self._waiting.pop(0)
+                _, _, out, data, to = heapq.heappop(self._waiting)
                 try:
                     out.sendto(data, to)
                 except OSError:
                     pass
         for sock in [self._front] + list(self._back):
             sock.close()
+
+
+class Pipe:
+    """Passes things on at their time, in the order in which they came."""
+
+    def __init__(self, deliver):
+        self._deliver, self._queue = deliver, queue.Queue()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def put(self, due, *what):
+        self._queue.put((due, what))
+
+    def close(self):
+        self._queue.put(None)
+
+    def _run(self):
+        for due, what in iter(self._queue.get, None):
+            time.sleep(max(0.0, due - time.monotonic()))
+            self._deliver(*what)
 
 
 class RelaySocket:
@@ -247,6 +317,7 @@ class RoomServiceStub:
         # the way between the players: None = as it is, "blocked" = nothing gets through, or the settings of a Forwarder
         self.direct, self.forwarders = None, []
         self.direct_of = {}  # joiner's name -> the same for this one only
+        self.lines = {}  # player's name, the host's too -> the Line of that player, between the players and to the relay
         # the relay: relay_full = its share of the day is used up; relay_log = dicts with t, pair, side, ev
         # ("open", "refused", "message" with size, "close" with reason)
         self.relay_full, self.relay_log, self.relayed, self._pairs = False, [], 0, {}
@@ -421,14 +492,17 @@ class RoomServiceStub:
         for sock in sockets:
             sock.close(CLOSE_CODES[reason], reason)
 
-    def _on_the_way(self, description, joiner):
-        """A player's addresses as the other one gets them, with `direct` applied."""
+    def _between(self, sender, receiver):
+        return [(self.lines[name], out) for name, out in ((sender, 1), (receiver, 0)) if name in self.lines]
+
+    def _on_the_way(self, description, joiner, lines=()):
+        """A player's addresses as the other one gets them, with `direct` and the players' lines applied."""
         direct = self.direct_of.get(joiner, self.direct)
-        if direct is None:
+        if direct is None and not lines:
             return description
 
         def replace(match):
-            settings = {} if direct == "blocked" else dict(direct, target=(match.group(2), int(match.group(3))))
+            settings = {} if direct == "blocked" else dict(direct or {"lines": lines}, target=(match.group(2), int(match.group(3))))
             self.forwarders.append(Forwarder(**settings))
             return "%s 127.0.0.1 %d " % (match.group(1), self.forwarders[-1].port)
         return re.sub(r"(a=candidate:\S+ \d+ \S+ \d+) (\S+) (\d+) ", replace, description)
@@ -470,6 +544,13 @@ class RoomServiceStub:
         else:
             threading.Timer(self.settings["RELAY_ALONE_MS"] / 1000.0, self._alone, (pair, side, sock)).start()
         reason, s = "gone", self.settings
+        lines = self._between(pair["names"][side], pair["names"][other])
+
+        def deliver(to, body):
+            while any(line.cut for line, _ in lines) and to.open:
+                time.sleep(0.02)
+            to.send(2, body)
+        pipe = Pipe(deliver)
         while sock.open:
             try:
                 got = sock.read()
@@ -504,7 +585,8 @@ class RoomServiceStub:
                     one.close(CLOSE_CODES[too], too)
                 break
             if opcode == 2 and to:
-                to.send(2, body)
+                pipe.put(over(lines, len(body), tcp=True), to, body)
+        pipe.close()
         sock.close(1000, "")
         with self._news:
             note("close", reason=reason)
@@ -665,7 +747,7 @@ class RoomServiceStub:
         join = room["joins"].get(joinId)
         if not join or not join["offer"] or join["refused"]:
             return refuse(404, "join_not_found")
-        join["answer"] = self._on_the_way(answer, join["player"])
+        join["answer"] = self._on_the_way(answer, join["player"], self._between(join["player"], room["hostName"]))
         self._news.notify_all()
         return 200, {}
 
@@ -736,7 +818,8 @@ class RoomServiceStub:
         if not self.relay_full:
             join.update(relay=secrets.token_urlsafe(24), hostRelay=secrets.token_urlsafe(24))
             self._pairs[join_id] = {"host": join["hostRelay"], "joiner": join["relay"], "sockets": {}, "since": 0,
-                                    "began": False, "minute": [0, 0, 0]}
+                                    "began": False, "minute": [0, 0, 0],
+                                    "names": {"host": room["hostName"], "joiner": player}}
         room["joins"][join_id] = join
         return self._joined(room, join_id, join)
 
@@ -745,12 +828,13 @@ class RoomServiceStub:
                      "pollMs": self.settings["JOIN_POLL_MS"], "relay": join["relay"]}
 
     def _joins_offer(self, joinToken, offer, joinerKey):
-        _, join = self._join_of(joinToken)
+        room, join = self._join_of(joinToken)
         if not join:
             return refuse(404, "join_not_found")
         if join["offer"]:
             return refuse(409, "already_offered")
-        join.update(offer=self._on_the_way(offer, join["player"]), joinerKey=joinerKey, lastPoll=self._now())
+        join.update(offer=self._on_the_way(offer, join["player"], self._between(room["hostName"], join["player"])),
+                    joinerKey=joinerKey, lastPoll=self._now())
         self._news.notify_all()
         return 200, {}
 

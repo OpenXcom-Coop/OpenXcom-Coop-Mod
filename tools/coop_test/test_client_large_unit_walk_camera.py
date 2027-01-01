@@ -46,6 +46,8 @@ from harness import GameClient, make_user_dir  # noqa: E402
 import session  # noqa: E402
 from session import battle_state, event_state  # noqa: E402
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 FIXTURE = os.path.join(HERE, "fixtures", "terror_cyberdisc_walk.sav")
 SAVE = os.path.basename(FIXTURE)
 KEY = "48245"

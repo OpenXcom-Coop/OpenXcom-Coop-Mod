@@ -420,6 +420,10 @@ en-GB:
   STR_COOP_LOBBY_CHOOSE_THEN_READY:
     one: "{N} player is here. Press BATTLE SETTINGS to choose the battle, then READY."
     other: "{N} players are here. Press BATTLE SETTINGS to choose the battle, then READY."
+  STR_COOP_LOBBY_CHOOSE_AND_EQUIP:
+    one: "{N} player is here. Press BATTLE SETTINGS, EQUIP CRAFT there, then READY."
+    other: "{N} players are here. Press BATTLE SETTINGS, EQUIP CRAFT there, then READY."
+  STR_COOP_LOBBY_EQUIP_THEN_READY: "Press EQUIP CRAFT to choose your soldiers, then READY."
   # coop: {0} = the host's next button, in the other three the host's name.
   STR_COOP_LOBBY_ALL_READY_PRESS: "Everybody is ready. Press {0}."
   STR_COOP_LOBBY_ALL_READY_BATTLE: "Everybody is ready. Waiting for {0} to start the battle."

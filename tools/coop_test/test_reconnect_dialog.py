@@ -240,15 +240,12 @@ def scenario_freeze_buttons():
         print(f"PASS freeze-buttons: {d['saveQuitText']!r} + {d['abandonText']!r} "
               f"offered on {d['title']!r}")
 
-        # RESUME is still the primary action and still hidden until the peer is
-        # back - the escape hatch must not have replaced it.
-        assert not d["backVisible"], f"RESUME shown with nobody to resume: {d}"
-        assert d["backText"] == "RESUME", f"back button repurposed: {d}"
-        print("PASS freeze-resume: RESUME still hidden until the peer returns")
+        # Those two are all there is to press while the peer is away.
+        assert not d["backVisible"], f"a third button with nobody to resume: {d}"
+        print("PASS freeze-resume: nothing else to press until the peer returns")
 
-        # ...and the swap goes the other way too: once the peer is back the
-        # wait is over, so SAVE & QUIT / ABANDON GAME stop being offered and
-        # RESUME takes the row.
+        # ...and once the peer is back the wait is over: the dialog closes by
+        # itself and the host is on the globe again, without a popup to close.
         client2 = GameClient("client", js.client.port + 20,
                              make_user_dir("rdlg_c_client2"))
         client2.spawn()
@@ -259,16 +256,13 @@ def scenario_freeze_buttons():
             js.host.wait_for("rejoin acked",
                              lambda: js.host.cmd({"cmd": "get_coop"}).get("resumeAck") or None,
                              timeout=150)
-            if session.has_state(js.host, "Profile"):
-                js.host.ok({"cmd": "profile_ok"})
-            js.host.wait_for("RESUME offered",
-                             lambda: dialog(js.host).get("backVisible") or None,
+            js.host.wait_for("the wait is over",
+                             lambda: session.went_on_by_itself(js.host) or None,
                              timeout=60, interval=0.5)
-            r = dialog(js.host)
-            assert not r["saveQuitVisible"] and not r["abandonVisible"], (
-                f"escape hatch still offered after the peer came back: {r}")
-            assert r["title"] == "All players connected", f"title stale: {r}"
-            print("PASS freeze-ready: escape hatch retired once the peer is back")
+            left = js.host.cmd({"cmd": "get_state"})["states"]
+            assert "GeoscapeState" in left[-1] and not any("CoopState" in s or "Profile" in s for s in left), (
+                f"a window is left after the peer came back: {left}")
+            print("PASS freeze-ready: the dialog closed by itself once the peer is back")
         finally:
             client2.shutdown()
     finally:

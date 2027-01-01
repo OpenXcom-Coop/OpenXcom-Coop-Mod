@@ -251,6 +251,7 @@ def rejoin3(x, ev):
     x.client3 = c3 = GameClient("client3", 4, make_user_dir(TAG + "_client3"))
     c3.spawn(); c3.connect()
     t0, ev["c3 on 52 s"] = time.time(), None
+    session.keep_waiting(h)
     try:
         rejoin_skirmish(c3, KEY)
     except Exception as e:
@@ -278,7 +279,7 @@ def resume(x, ev):
         if top(h) == PROFILE:
             ev.setdefault("profile_ok", []).append(["resume", q(h, {"cmd": "profile_ok"}).get("ok")])
         d = dlg(h)
-        if top(h) == CS and d.get("code") == 62 and d.get("backVisible") is True:
+        if session.everybody_is_back(h):
             ev["RESUME dialog"] = d
             return True
     try:
