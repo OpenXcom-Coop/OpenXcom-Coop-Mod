@@ -252,6 +252,7 @@ class Run:
         c.wait_for("main menu", lambda: session.has_state(c, "MainMenuState"), timeout=120)
         self.client, self.last = c, None
         self.dirs.append(c.user_dir)
+        session.keep_waiting(self.host)
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": self.port, "player": "ClientPlayer"})
 
         def held():

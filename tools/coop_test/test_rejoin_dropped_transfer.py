@@ -87,7 +87,8 @@ def popups(*machines):
 def chat(gc):
     st = q(gc, {"cmd": "synced_options_state"})
     return {"exists": st.get("chatMenuExists"), "open": q(gc, {"cmd": "get_coop"}).get("chatActive"),
-            "lines": [(m.get("player"), m.get("text")) for m in st.get("chat") or []]}
+            # what the players have said; the chat also has a line about everybody who joins
+            "lines": [(m.get("player"), m.get("text")) for m in st.get("chat") or [] if m.get("player") != "System"]}
 
 
 def say(gc, text):
