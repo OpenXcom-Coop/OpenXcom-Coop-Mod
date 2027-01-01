@@ -243,7 +243,7 @@ class SilentPlayers:
         if self.busy or gc in self.pilot.games or not self.pilot.games:
             return
         if gc is self.host or gc is getattr(self, "client", None):
-            if sys.exc_info()[0] is None:
+            if sys.exc_info()[0] is None and self.host.sock:     # once: the host's end is mostly the first one
                 self.compare()
 
     # ---- coming in --------------------------------------------------------------------------------------------------
