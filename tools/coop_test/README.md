@@ -448,6 +448,7 @@ finally:
 | `test_separate_orders_of_three.py` | three games: an order belongs to the player who gave it, the refusal reaches only that player, read marks and gifts name the right player |
 | `test_separate_player_gone_on_globe.py` | three games: the last player's game dies while the second has a purchase window open; both waiting windows name the player, the clock stands, and the window goes on after the return |
 | `test_separate_research_of_three.py` | three games: private research stays with the player whose base did it, shared research reaches all |
+| `test_separate_one_leaves_lobby.py` | four games: the third player leaves the lobby before START, the fourth moves up, and the three get the shares, wallets and seats of a campaign for three, through a battle, a month, a save and a resume |
 | `test_separate_start_of_four.py` | four games: BEGIN waits for the last first base and names who is missing, uploads side by side, the first world and the starting money of four |
 | `test_separate_third_players_base.py` | three games: the last player's base is visited, defended with guests, lost and built again; a soldier is given away during the battle; who is asked, who reads what, who pays |
 | `test_separate_third_players_craft.py` | three games: the last player's craft lands with guests while the second player is in a base; who commands whom, who can sell the loot, and whose base screens open |
