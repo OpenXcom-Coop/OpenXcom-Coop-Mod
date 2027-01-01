@@ -30744,6 +30744,12 @@ std::string waitBannerText(BattlescapeState* bs)
 	const int me = coopBattleAuthority().localSeat;
 	const bool host = coopBattleAuthority().hostSim;
 	const int owner = CoopArbiter::busyOwnerSeat();
+	// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
+	auto opponent = [me](int seat)
+	{
+		return coopBattleAuthority().seatCount() > 2
+			&& coopBattleAuthority().factionOf(seat) != coopBattleAuthority().factionOf(me);
+	};
 
 	// the persistent OFF-TURN banner. Evaluated
 	// first: while the baton is someone else's, that is what this seat is
@@ -30753,6 +30759,7 @@ std::string waitBannerText(BattlescapeState* bs)
 	SavedBattleGame* bannerSave = connectionTCP::getStaticBattle();
 	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional
 		&& coopBattleAuthority().activeSeat.load() != me
+		&& !opponent(coopBattleAuthority().activeSeat.load())
 		&& bannerSave
 		&& coopBattleAuthority().factionOf(coopBattleAuthority().activeSeat.load()) == (int)bannerSave->getSide())
 	{
@@ -30775,9 +30782,7 @@ std::string waitBannerText(BattlescapeState* bs)
 		}
 		if (owner < 0 || owner == me)
 			return std::string();
-		// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
-		if (coopBattleAuthority().seatCount() > 2
-			&& coopBattleAuthority().factionOf(owner) != coopBattleAuthority().factionOf(me))
+		if (opponent(owner))
 			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
 		if (name.empty())
