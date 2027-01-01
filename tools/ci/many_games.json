@@ -19,9 +19,12 @@
     "test_separate_third_players_craft",
     "test_separate_to_whom",
     "test_shared_players_battle",
+    "test_shared_players_gear",
     "test_shared_players_globe",
+    "test_shared_players_month",
     "test_shared_players_orders",
     "test_shared_players_owners",
+    "test_shared_players_repair",
     "test_three_players_connected"
   ],
   "waiting": {
@@ -53,9 +56,6 @@
     "test_separate_player_gone_on_globe": "not green yet",
     "test_separate_sale_of_all_players": "not green yet",
     "test_shared_players_drop": "not green yet",
-    "test_shared_players_gear": "not green yet",
-    "test_shared_players_month": "not green yet",
-    "test_shared_players_repair": "not green yet",
     "test_shared_players_start": "not green yet"
   }
 }
