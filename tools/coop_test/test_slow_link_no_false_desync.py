@@ -32,6 +32,8 @@ import test_separate_world_checksum as checksum  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from slow_link import SlowLink  # noqa: E402
 
+SILENT_SKIP = "counts the worlds that the host sends, one for each player"
+
 COOP_PORT = "47231"
 SLOW_MS = 250           # each way
 SLOW_BYTES_PER_S = 16000  # each way: about twice what the running geoscape needs

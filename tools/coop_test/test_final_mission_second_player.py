@@ -49,6 +49,8 @@ import geo
 import session
 import shared_fixture
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 GLOBE, BRIEFING, MAP, DEBRIEFING = "GeoscapeState", "BriefingState", "BattlescapeState", "DebriefingState"
 AFTER_BATTLE = ("CommendationLateState", "CommendationState", "PromotionsState", "CannotReequipState")
 PART1, PART2 = "STR_MARS_CYDONIA_LANDING", "STR_MARS_THE_FINAL_ASSAULT"

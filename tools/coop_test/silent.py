@@ -220,6 +220,8 @@ class Autopilot:
                         gc.sock = None
 
     def _did(self, gc, what):
+        if self.done and self.done[-1][1:] == (gc.name, what):
+            return          # a window that the game keeps open for now
         self.done.append((round(time.monotonic() - self._t0, 1), gc.name, what))
 
     def step(self, i, gc):
@@ -261,15 +263,19 @@ class Autopilot:
         elif top == "VoteMenu":
             v = gc._cmd({"cmd": "vote_state"})
             votes = v.get("votes") or []
+            voters = v.get("voters") or range(len(votes))       # the others are not asked and never answer
+            waiting = [seat for seat in voters if votes[seat:][:1] == [-1]]
             # last, when the players who decide have answered
-            if v.get("active") and votes[v.get("localSeat", 0):][:1] == [-1] and votes.count(-1) <= max(1, len(self.games)):
+            if v.get("active") and v.get("localSeat") in waiting and len(waiting) <= max(1, len(self.games)):
                 gc._cmd({"cmd": "vote_cast", "id": v["id"], "yes": True})
                 what = "YES to " + str(v.get("action"))
+            elif (v.get("finished") or v.get("menuFinished")) and gc._cmd({"cmd": "vote_close"}).get("ok"):
+                what = "the result of a vote closed"
         elif top == "ConfirmLandingState":
             # its answer: one YES of the others lands the craft all the same, and it goes home when all have said NO
             if gc._cmd({"cmd": "decline_landing"}).get("ok"):
                 what = "NO to a landing"
-        elif top in ENDS and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
+        elif top in ENDS and self.stays and not self._in_campaign(gc):
             return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})
@@ -289,6 +295,10 @@ class Autopilot:
         if what:
             self._did(gc, what)
         return what
+
+    def _in_campaign(self, gc):
+        coop = gc._cmd({"cmd": "get_coop"})         # a battle that was loaded from a campaign has only the second one
+        return bool(coop.get("coopCampaign") or coop.get("campaignReplica"))
 
     def _place_base(self, i, gc):
         for lon, lat in self.places[i:] + self.places[:i]:
