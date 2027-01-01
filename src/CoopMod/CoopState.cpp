@@ -63,6 +63,7 @@
 #include "CoopSide.h"
 #include "CraftSeats.h"
 #include "BattleAuthority.h"
+#include "CoopAbsence.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include "CoopMapFiles.h"
@@ -102,6 +103,7 @@ const int kWaitBtnW    = 99;   // two of these + kWaitGap fit the padded width
 const int kWaitActionW = 100;  // RESUME / BEGIN, centered on its own row
 const int kWaitTitleH  = 22;   // two small wrapped lines
 const int kWaitCenterY = 100;  // the dialogs stay centered on this line
+const int kHoldTitleH  = 26;   // the second player's hold (65/68): two small wrapped lines, more when the text needs them
 
 // issue #91: how long the client sits in the resume hold, with the host provably
 // back on its geoscape, before it stops waiting for a release that is not coming.
@@ -155,11 +157,11 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		// compact variant: a third of the standard height, vertically
 		// centered, with room for two small wrapped lines (no button)
 		_window = new Window(this, 216, 54, x, 73, POPUP_BOTH);
-		_txtTitle = new Text(206, 26, x + 5, 88);
+		_txtTitle = new Text(206, kHoldTitleH, x + 5, 88);
 	}
-	else if (isHostWaitDialog(state))
+	else if (isHostWaitDialog(state) || state == COOP_DLG_WAIT_OTHERS)
 	{
-		// One content-sized strip for the whole host-wait family (60/62/64):
+		// One content-sized strip for the whole host-wait family (60/62/64), and for a client's wait for other players:
 		// padding, a wrapped title, and a single button row that holds either
 		// the escape hatch or the dialog's own action - never both.
 		_window = new Window(this, kWaitW, kWaitH, x,
@@ -551,7 +553,8 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		// only waiting for the host to un-freeze the session.
 		if (state == COOP_DLG_CLIENT_RESUME_HOLD)
 		{
-			_txtTitle->setText("Waiting for host to resume the game.");
+			const std::string others = CoopAbsence::text(_game->getLanguage(), CoopAbsence::others());
+			setHoldTitle(others.empty() ? "Waiting for host to resume the game." : others);
 			// this window shows no button, so its text takes the cancel key
 			_txtTitle->onKeyboardPress((ActionHandler)&CoopState::resumeHoldCancelPress, Options::keyCancel);
 		}
@@ -565,6 +568,19 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 
 		// consume any stale release from a previous hold
 		connectionTCP::session.consumeCampaignBegun();
+	}
+
+	// a client that plays reads whom the game waits for, and may leave
+	if (state == COOP_DLG_WAIT_OTHERS)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		_txtTitle->setText(CoopAbsence::text(_game->getLanguage(), CoopAbsence::waitedFor()));
+		_btnBack->setText(tr("STR_COOP_DISCONNECT"));
+		_btnBack->onKeyboardPress((ActionHandler)&CoopState::previous, Options::keyCancel);
+		_btnBack->setVisible(true);
+		layoutWaitRows(true);
 	}
 
 	// the host identity is locked to the save
@@ -1163,9 +1179,14 @@ std::string CoopState::waitingTitle() const
 	{
 		return CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_BASES", "STR_COOP_WAITING_FOR_BASES_ANY", names);
 	}
+	CoopAbsent absent;
+	if (harnessWaitedPlayers.empty())
+		absent = CoopAbsence::others();
 	// coop: the repair's titles, above the lobby wording (the second player stays attached)
 	if (const int repair = coopResyncTitleState())
 	{
+		if (repair == 1 && !absent.repairing.empty())
+			return CoopAbsence::text(lang, absent);
 		if (repair == 1)
 			return CoopNames::sentence(lang, "STR_COOP_REPAIRING_WITH", "STR_COOP_REPAIRING", names);
 		return "The battle could not be repaired.\nSave and quit, or abandon it.";
@@ -1175,13 +1196,22 @@ std::string CoopState::waitingTitle() const
 	{
 		return coopWaitsForMapFile();
 	}
-	const std::vector<int> missing = CoopPlayers::missing();
-	if (connectionTCP::session.clientInLobby && missing.empty())
+	if (absent.empty() ? connectionTCP::session.clientInLobby : absent.left.empty() && absent.gone.empty())
 	{
-		return CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_LOAD", "STR_COOP_WAITING_FOR_LOAD_ANY", names);
+		return absent.empty() ? CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_LOAD", "STR_COOP_WAITING_FOR_LOAD_ANY", names)
+							  : CoopAbsence::text(lang, absent);
 	}
-	const std::string reconnect = CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_RECONNECT", "STR_COOP_WAITING_FOR_RECONNECT_ANY", names);
 	const HostRoomTrouble noRoom = hostRoomTrouble();
+	if (!noRoom.textId.empty())
+	{
+		// whoever is not here, for whatever reason, has to reconnect and cannot
+		absent.gone.insert(absent.gone.end(), absent.left.begin(), absent.left.end());
+		std::sort(absent.gone.begin(), absent.gone.end());
+		absent.left.clear();
+	}
+	const std::string reconnect = absent.empty()
+		? CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_RECONNECT", "STR_COOP_WAITING_FOR_RECONNECT_ANY", names)
+		: CoopAbsence::text(lang, absent);
 	if (!noRoom.textId.empty())
 	{
 		const std::string why = tr(noRoom.textId).arg(noRoom.detail);
@@ -1192,7 +1222,9 @@ std::string CoopState::waitingTitle() const
 	// "to reconnect" in BOTH branches - existing dialog-wording assertions
 	// (test_lobby_dialogs.py, test_resume_game_in_battle.py) only check for
 	// that substring, never an exact match.
-	if (coopBattleAuthority().peerLeftByChoice && missing.size() < 2)
+	if (!absent.left.empty())
+		return reconnect;
+	if (absent.empty() && coopBattleAuthority().peerLeftByChoice)
 	{
 		if (names.empty())
 			return tr("STR_COOP_WAITING_FOR_LEFT_ANY");
@@ -1304,7 +1336,13 @@ bool CoopState::waitSatisfied() const
 		return false;
 	}
 	// coop: never RESUME over a refused or mismatched rejoin / repair - admission stays closed.
-	return connectionTCP::session.resumeAck && !coopResumedOfferFailed();
+	if (!connectionTCP::session.resumeAck || coopResumedOfferFailed())
+		return false;
+	// one player is here again, another one may not be
+	for (int seat : CoopPlayers::clients())
+		if (!CoopPlayers::player(seat).playing())
+			return false;
+	return true;
 }
 
 void CoopState::setWaitAction(bool ready)
@@ -1345,7 +1383,7 @@ bool CoopState::isAbandonVisible() const
 void CoopState::showRepairFailed()
 {
 	_holdGaveUp = true; // the give-up of a silent hold has nothing left to offer
-	_txtTitle->setText(tr("STR_COOP_REPAIR_FAILED_HOLD"));
+	setHoldTitle(tr("STR_COOP_REPAIR_FAILED_HOLD"));
 	_txtTitle->setY(_window->getY() + 8);
 	_btnBack->setText(tr("STR_COOP_DISCONNECT"));
 	_btnBack->setY(_window->getY() + 31);
@@ -1364,6 +1402,24 @@ void CoopState::resumeHoldCancelPress(Action *)
 	}
 }
 
+/**
+ * The resume hold is made for two lines. It grows around its middle for a longer text, and goes back afterwards.
+ */
+void CoopState::setHoldTitle(const std::string &title)
+{
+	if (_txtTitle->getText() == title)
+		return;
+	_txtTitle->setText(title);
+	const int grow = std::max(kHoldTitleH, _txtTitle->getTextHeight()) - _txtTitle->getHeight();
+	if (grow != 0)
+	{
+		_txtTitle->setHeight(_txtTitle->getHeight() + grow);
+		_window->setHeight(_window->getHeight() + grow);
+		_window->setY(_window->getY() - grow / 2);
+		_txtTitle->setY(_txtTitle->getY() - grow / 2);
+	}
+}
+
 CoopState *CoopState::resumeHoldBelow() const
 {
 	const std::list<State*> &states = _game->getStates();
@@ -1372,7 +1428,7 @@ CoopState *CoopState::resumeHoldBelow() const
 		return nullptr;
 	}
 	CoopState *below = dynamic_cast<CoopState*>(*std::prev(states.end(), 2));
-	return below && below->global_state == COOP_DLG_CLIENT_RESUME_HOLD ? below : nullptr;
+	return below && (below->global_state == COOP_DLG_CLIENT_RESUME_HOLD || below->global_state == COOP_DLG_WAIT_OTHERS) ? below : nullptr;
 }
 
 void CoopState::think()
@@ -1385,7 +1441,9 @@ void CoopState::think()
 	if (global_state == COOP_DLG_CONFIRM_DISCONNECT)
 	{
 		const CoopState *hold = resumeHoldBelow();
-		if (!hold || hold->isBackVisible() || connectionTCP::session.campaignBegun)
+		const bool waits = hold && (hold->global_state == COOP_DLG_WAIT_OTHERS ? !CoopAbsence::waitedFor().empty()
+			: !hold->isBackVisible() && !connectionTCP::session.campaignBegun);
+		if (!waits)
 		{
 			_game->popState();
 		}
@@ -1396,6 +1454,21 @@ void CoopState::think()
 	if (global_state == COOP_DLG_PLAYER_HAS_LEFT)
 	{
 		_txtTitle->setText(tr("STR_COOP_PLAYER_HAS_LEFT").arg(CoopLobby::leftNames(_game)));
+		return;
+	}
+
+	if (global_state == COOP_DLG_WAIT_OTHERS)
+	{
+		const std::string title = CoopAbsence::text(_game->getLanguage(), CoopAbsence::waitedFor());
+		if (title.empty())
+		{
+			_game->popState(); // everybody plays again
+		}
+		else if (title != _txtTitle->getText())
+		{
+			_txtTitle->setText(title);
+			layoutWaitRows(true);
+		}
 		return;
 	}
 
@@ -1564,6 +1637,12 @@ void CoopState::think()
 		}
 		else if (global_state == COOP_DLG_CLIENT_HOLD || global_state == COOP_DLG_CLIENT_RESUME_HOLD)
 		{
+			// another player may leave or come back while this one waits
+			if (global_state == COOP_DLG_CLIENT_RESUME_HOLD && !_holdGaveUp && !connectionTCP::session.campaignBegun)
+			{
+				const std::string others = CoopAbsence::text(_game->getLanguage(), CoopAbsence::others());
+				setHoldTitle(others.empty() ? "Waiting for host to resume the game." : others);
+			}
 
 			// released when the host begins/resumes the campaign
 			if (connectionTCP::session.campaignBegun)
@@ -1684,17 +1763,14 @@ void CoopState::previous(Action *)
 	// The same for a battle that this machine cannot load while the host's side of it goes on waiting.
 	if (global_state == COOP_DLG_CLIENT_RESUME_HOLD || (global_state == COOP_DLG_MAP_FILE_MISSING && _value == 1))
 	{
-		_game->getCoopMod()->tellHostOfLeave();
-		_game->getCoopMod()->disconnectTCP();
+		leaveTheHost();
+		return;
+	}
 
-		// issue #82: GoToMainMenuState is the chokepoint that drops the world on the
-		// way out, so a transition already heading there counts as "we are leaving".
-		if (_game->getStates().empty()
-			|| (dynamic_cast<MainMenuState*>(_game->getStates().back()) == nullptr
-				&& dynamic_cast<GoToMainMenuState*>(_game->getStates().back()) == nullptr))
-		{
-			_game->setState(new GoToMainMenuState(false));
-		}
+	// This window opens on its own, maybe under the mouse of a player who is clicking: its button asks first.
+	if (global_state == COOP_DLG_WAIT_OTHERS)
+	{
+		_game->pushState(new CoopState(COOP_DLG_CONFIRM_DISCONNECT));
 		return;
 	}
 
@@ -1750,6 +1826,24 @@ void CoopState::previous(Action *)
 	}
 
 
+}
+
+/**
+ * A client leaves the game for the main menu. The host hears that the player left on purpose.
+ */
+void CoopState::leaveTheHost()
+{
+	_game->getCoopMod()->tellHostOfLeave();
+	_game->getCoopMod()->disconnectTCP();
+
+	// issue #82: GoToMainMenuState is the chokepoint that drops the world on the
+	// way out, so a transition already heading there counts as "we are leaving".
+	if (_game->getStates().empty()
+		|| (dynamic_cast<MainMenuState*>(_game->getStates().back()) == nullptr
+			&& dynamic_cast<GoToMainMenuState*>(_game->getStates().back()) == nullptr))
+	{
+		_game->setState(new GoToMainMenuState(false));
+	}
 }
 
 /**
@@ -1818,7 +1912,7 @@ void CoopState::btnYesClick(Action *)
 		// the hold's own Disconnect: it replaces the whole stack, this question included
 		if (CoopState *hold = resumeHoldBelow())
 		{
-			hold->previous(nullptr);
+			hold->leaveTheHost();
 		}
 		return;
 	}

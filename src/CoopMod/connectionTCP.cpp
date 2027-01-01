@@ -22,6 +22,7 @@
 #include "CoopConnectFailure.h"
 #include "CoopLines.h"
 #include "CoopMapFiles.h"
+#include "CoopAbsence.h"
 #include "CoopSocket.h"
 #include "CoopStreams.h"
 #include "CoopJson.h"
@@ -39364,6 +39365,16 @@ void connectionTCP::updateCoopTask()
 		{
 			Log(LOG_WARNING) << "[coop-save] deferred save dropped: no live BattlescapeState at quiescence";
 		}
+	}
+
+	// A client that plays while another player is away: its waiting window. A walk or a shot is drawn to its end first, and
+	// that goes on only while the map is the top screen. Between two steps of a walk nothing is queued here, so the action
+	// counts as running until the host has closed it.
+	{
+		const bool mapOnTop = !_game->getStates().empty() && dynamic_cast<BattlescapeState*>(_game->getStates().back());
+		CoopAbsence::pump(_game, g_battleFrozen.load()
+			|| (coopQuiescentNow && CoopPump::queueDepth() == 0 && g_coopClientOpenActor.empty()
+				&& !(mapOnTop && CoopGhost::queueDepth() > 0)));
 	}
 
 	// The partner is back already: nothing is left to wait for (the window could not be closed any more).

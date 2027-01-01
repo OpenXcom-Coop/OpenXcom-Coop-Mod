@@ -14422,6 +14422,7 @@ bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req
 
 /**
  * Text hooks. Same C1061 reason as the dispatchers above.
+ *  player_row  host only: a player without a game in the table of players, see below.
  *  name_list  {names: [..]} or {seats: [..]}: the text that windows and messages show for a list of players.
  *  top_texts  read-only: {state, texts: [{text, visible, x, y, w, h, textW, textH, lines}]} of every Text of the top
  *             screen, in the order they were added to it. w and h are the field, textW and textH the space the text needs.
@@ -14477,6 +14478,46 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 				.arg(CoopNames::list(_game->getLanguage(), names)), _game->getStates().back()->getPalette(),
 				_game->getMod()->getInterface("transferMenu")->getElement("errorMessage")->color, "BACK13.SCR",
 				_game->getMod()->getInterface("transferMenu")->getElement("errorPalette")->color));
+		resp["ok"] = true;
+		return true;
+	}
+	// player_row {name, state[, byChoice][, repair]}: gives a player who has no game of its own a place in the host's table and
+	// takes it to this state the way the connection code does, so the clients hear of it. state "free" takes the place away.
+	if (cmd == "player_row")
+	{
+		const std::string name = req["name"].asString();
+		const std::string state = req["state"].asString();
+		if (!connectionTCP::getServerOwner() || CoopPlayers::mySeat() != 0)
+		{
+			resp["error"] = "player_row: only on the host of a session";
+			return true;
+		}
+		int seat = CoopPlayers::seatOf(name);
+		if (state == "gone" || state == "free")
+		{
+			CoopPlayersKeeper::setStarted(state == "gone");
+			if (state == "free" && !CoopPlayers::isConnected(seat))
+				CoopPlayersKeeper::admit(name); // only a player who is here can give the place back
+			CoopPlayersKeeper::left(seat, req.get("byChoice", false).asBool());
+		}
+		else
+		{
+			if (seat < 0)
+				CoopPlayersKeeper::setStarted(false); // a running game takes nobody new
+			if (!CoopPlayers::isConnected(seat))
+				seat = CoopPlayersKeeper::admit(name);
+			if (CoopPlayers::player(seat).repairing)
+				CoopPlayersKeeper::endRepair(seat, state == "playing");
+			else if (req.get("repair", false).asBool())
+				CoopPlayersKeeper::beginRepair(seat);
+			else
+				CoopPlayersKeeper::setState({ seat }, state == "joining" ? CoopPlayerState::Joining
+					: state == "loading" ? CoopPlayerState::Loading : CoopPlayerState::Playing);
+		}
+		CoopPlayersKeeper::setStarted(true);
+		if (state == "playing") // what the host does when a player confirms the world
+			connectionTCP::session.resumeAck = CoopPlayers::allPlaying();
+		resp["seat"] = seat;
 		resp["ok"] = true;
 		return true;
 	}
