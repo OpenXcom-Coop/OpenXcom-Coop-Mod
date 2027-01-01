@@ -17,8 +17,8 @@ campaign goes on after it), a crew of one soldier of each player.
 Boot separate: SEPARATE campaign, mods/Coop_FactionBases_Test, the host on Beginner and the second player on Veteran, so
 the first final mission that is won does not end the campaign. The crew is the second player's.
   separate_won    both parts are won; the vote about going on opens on the globe and both vote YES.
-  separate_briefing_lost  the second player's game dies while the host still reads the briefing: the battle is called off
-                  and the host waits on the globe. A new game joins and both are on the globe after RESUME.
+  separate_briefing_lost  the second player's game dies while the host still reads the briefing and before it has said that
+                  it has the battle: the battle is called off and the host waits on the globe. A new game joins and both are on the globe after RESUME.
 
 Cells of a row (the host's list of screens, bottom first):
   briefing    [GeoscapeState, BriefingState] with the briefing up
@@ -349,8 +349,11 @@ def briefing_lost(b, name, base_name):
     print("\n===== %s =====" % name, flush=True)
     try:
         geo.slow_clock(b.host, b.client)
+        # a fast machine is in the battle before the host has read its briefing, and then the battle is kept
+        b.client.ok({"cmd": "hold_battle_ready", "on": True})
         second_player_starts(b, board(b, base_name, 2))
         row.host_screens("briefing", b.host, [GLOBE, BRIEFING])
+        b.client.wait_for("the battle has arrived", lambda: b.client.cmd({"cmd": "hold_battle_ready"}).get("held") or None, timeout=60)
         waiting, battle = lose_connection(b), b.host.ok({"cmd": "get_coop"}).get("inBattle")
         row.cell("waiting", waiting == [GLOBE, "CoopState"] and battle is False,
                  "the host's screens are %s while it waits, in battle: %s" % (waiting, battle))
