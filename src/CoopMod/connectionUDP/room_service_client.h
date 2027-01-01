@@ -47,6 +47,8 @@ const char* const RELAY_FULL = "no direct connection to the host, and the relay 
 const char* const NAME_IN_USE = "name_in_use";
 const char* const NOT_IN_CAMPAIGN = "not_in_campaign";
 const char* const HAS_STARTED = "started";
+const char* const NO_NAME = "no_name";
+const char* const IS_FULL = "full";
 const char* const GAME_FULL = "The game is full."; ///< the error when no place is free, from the service
 
 /// How the error of a host starts that had a room, of either kind of server, and could not get it back. The cause follows.

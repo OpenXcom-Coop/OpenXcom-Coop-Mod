@@ -7,7 +7,8 @@ Four games in the lobby of a custom battle. One line per row.
   long      a line of 30 letters under a long name takes two rows of the window: the next line does not start inside it
   teams     players 3 and 4 on the alien side: a line of player 3 reaches player 4 and nobody else, a line of the host
             reaches player 2 and nobody else. The same with the switch "to all" reaches everybody
-  gone      player 3 leaves: the others still hear each other, and each has one line that says so
+  gone      player 3 leaves: the others still hear each other. The two other joined players have one line that says so, the
+            host has a window instead
 
 Exit 0 only when every row passes, else 1."""
 
@@ -33,7 +34,7 @@ def say(p, n, text, **more):
     p.seat(n).ok(dict({"cmd": "chat_say", "text": text}, **more))
 
 
-def holds(p, text, seats, author):
+def holds(p, text, seats, author, seat=None):
     """The line is on these machines once and on no other one, a second after it reached the last of them."""
     p.wait_all("%r on seats %s" % (text, seats), lambda gc: any(m["text"] == text for m in lines(gc)), seats=seats, timeout=10)
     time.sleep(1)
@@ -43,8 +44,9 @@ def holds(p, text, seats, author):
         got = [m for m in lines(p.seat(n)) if m["text"] == text]
         if len(got) != (1 if n in seats else 0):
             raise Bad("%r is %d times on seat %d, wanted on seats %s" % (text, len(got), n, list(seats)))
-        if got and (got[0]["player"] != p.names[author] or got[0].get("seat") != author):
-            raise Bad("seat %d shows %r as said by %s, right is seat %d, %s" % (n, text, got[0], author, p.names[author]))
+        right = author if seat is None else seat
+        if got and (got[0]["player"] != p.names[author] or got[0].get("seat") != right):
+            raise Bad("seat %d shows %r as said by %s, right is seat %d, %s" % (n, text, got[0], right, p.names[author]))
 
 
 def once(p):
@@ -84,7 +86,7 @@ def teams(p):
     holds(p, "for the aliens", aliens, aliens[0])
     say(p, 0, "for the squad")
     holds(p, "for the squad", xcom, 0)
-    say(p, aliens[-1], "for everybody", all=True)
+    say(p, aliens[-1], "for everybody", to="all")
     holds(p, "for everybody", range(p.players), aliens[-1])
     p.set_teams({n: "XCOM" for n in aliens})
 
@@ -92,11 +94,24 @@ def teams(p):
 def gone(p):
     p.leave(2)
     rest = [n for n in range(p.players) if n != 2]
-    p.wait_all("a line that says who left", lambda gc: any(p.names[2] in m["text"] for m in lines(gc)), seats=rest, timeout=10)
+    for n in rest[1:]:
+        told = lambda gc: [m for m in lines(gc) if m["text"] == p.names[2] + " has left the server" and m["seat"] == -1]
+        p.seat(n).wait_for("a line that says who left", lambda n=n: told(p.seat(n)) or None, timeout=10)
+        if len(told(p.seat(n))) != 1:
+            raise Bad("seat %d reads it %d times" % (n, len(told(p.seat(n)))))
+    title = str(p.host.cmd({"cmd": "coop_dialog_info"}).get("title"))
+    if title != p.names[2] + " has left the server" or any(p.names[2] + " has left" in m["text"] for m in lines(p.host)):
+        raise Bad("the host's window says %r, its chat %s" % (title, lines(p.host)))
+    # the last player has the place of the one who left now, and the older lines follow
+    for n in rest:
+        seats = {m["text"]: m["seat"] for m in lines(p.seat(n)) if m["text"] in ("line of 2", "for everybody", "after it")}
+        if any(seat != (-1 if text == "line of 2" else 2) for text, seat in seats.items()) or not seats:
+            raise Bad("seat %d shows older lines from the seats %s" % (n, seats))
+    p.host.ok({"cmd": "coop_dialog_back"})
     for n in rest:
         say(p, n, "still here %d" % n)
-    for n in rest:
-        holds(p, "still here %d" % n, rest, n)
+    for place, n in enumerate(rest):
+        holds(p, "still here %d" % n, rest, n, seat=place)
 
 
 def main():

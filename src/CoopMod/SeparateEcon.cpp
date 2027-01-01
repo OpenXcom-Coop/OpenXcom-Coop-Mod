@@ -479,6 +479,9 @@ int localPlayerMaintenance(Game* game)
 	SavedGame* save = game ? game->getSavedGame() : nullptr;
 	if (!save || !game->getCoopMod() || !game->getCoopMod()->isSeparateEconomy())
 		return save ? save->getBaseMaintenance() : 0;
+	// coop: an alien player sees X-COM as a whole, the upkeep of all bases
+	if (save->pvpOneWorldAlienHere())
+		return save->getBaseMaintenance();
 
 	const std::string playerName = connectionTCP::seatName(connectionTCP::localSeat());
 	int total = playerMaintenance(game, playerName);
@@ -761,6 +764,11 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 					Log(LOG_INFO) << "[coop] base defence: the partner chose skip";
 					g_baseDefense.window->coopSkipped();
 					g_baseDefense.view.skipped = true;
+					// the other alien players' windows get their OK too
+					const Json::Value result = baseDefenseMessage("base_defense_shots", g_baseDefense.view, false);
+					for (int seat : CoopPlayers::clients())
+						if (seat != CoopNet::sender())
+							CoopNet::sendTo(seat, result);
 				}
 			}
 		}
@@ -832,7 +840,7 @@ void setUfopediaRuleStatus(Game* game, const std::string& rule, int status)
 	if (!game || !game->getSavedGame() || rule.empty()) return;
 	game->getSavedGame()->setUfopediaRuleStatus(rule, status);
 	if (!game->getCoopMod() || !game->getCoopMod()->isSeparateEconomy()
-		|| game->getCoopMod()->getServerOwner())
+		|| game->getCoopMod()->getServerOwner() || game->getSavedGame()->pvpOneWorldAlienHere())
 		return;
 	Json::Value msg;
 	msg["state"] = "separate_ufopedia_status";
@@ -1398,12 +1406,13 @@ namespace
 /// The marker EquipmentLayoutItem writes for an empty slot in ammoItemSlots.
 const char* const EmptyAmmoSlot = "NONE";
 
-/// Only a co-op Separate client sends its saved templates to its own player profile: the host's own set stays in its world's template slots, and a PvP player's templates are the world's slots (SharedEcon).
+/// Only a client with a wallet of its own sends its saved templates to its player profile: the host's own set stays in its world's template slots, and the templates of a PvP campaign's one X-COM player are the world's slots (SharedEcon).
 bool sendsOwnTemplates(Game* game)
 {
 	return game && game->getSavedGame() && game->getCoopMod()
 		&& game->getCoopMod()->isSeparateEconomy()
-		&& game->getCoopMod()->isCampaignReplica();
+		&& game->getCoopMod()->isCampaignReplica()
+		&& !game->getSavedGame()->pvpOneWorldAlienHere();
 }
 
 LayoutTemplate layoutTemplateFromJson(const Json::Value& payload)

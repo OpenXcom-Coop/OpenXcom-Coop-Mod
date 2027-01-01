@@ -978,6 +978,26 @@ void GeoscapeState::handle(Action *action)
 	}
 }
 
+/// coop: the player of each faction who gets the faction's starting research, which the others then copy. The owner of
+/// the campaign's first base for the own faction, because the first day files its topics there, and the first seat for
+/// every other faction. When the host plays the aliens, the first base is that of whoever builds first.
+static std::map<std::string, std::string> coopFirstOfFaction(const SavedGame* save)
+{
+	std::map<std::string, std::string> first;
+	const SeparateEcon::CampaignData& separate = save->getSeparateCampaign();
+	std::vector<std::string> players = save->economyPlayers();
+	if (!save->getBases()->empty())
+	{
+		const auto owner = std::find(players.begin(), players.end(), save->getBases()->front()->getOwnerPlayerName());
+		if (owner != players.end())
+			std::rotate(players.begin(), owner, owner + 1);
+	}
+	for (const std::string& player : players)
+		if (separate.getPlayer(player))
+			first.emplace(separate.getPlayerFaction(player), player);
+	return first;
+}
+
 /**
  * Updates the timer display and resets the palette
  * since it's bound to change on other screens.
@@ -1242,8 +1262,10 @@ void GeoscapeState::init()
 
 		// Private Separate research must still start identically for players who
 		// selected the same faction. Month-zero arc scripts have only now settled
-		// the host's real starting profile. Copy that baseline once, before the
-		// authoritative world is streamed; subsequent research remains private.
+		// the real starting profile of the first base's owner: the host, or the first
+		// X-COM player to build when the host plays the aliens. Copy that baseline
+		// once, before the authoritative world is streamed; subsequent research
+		// remains private.
 		if (_game->getCoopMod()->isSeparateEconomy()
 			&& !_game->getSavedGame()->getSeparateCampaign().isResearchSharingEnabled())
 		{
@@ -1251,13 +1273,12 @@ void GeoscapeState::init()
 			const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
 			if (!players.empty())
 			{
-				// The first player of a faction, the host for the host's own, got the faction's starting research.
-				std::map<std::string, std::string> firstOfFaction;
+				const std::map<std::string, std::string> firstOfFaction = coopFirstOfFaction(_game->getSavedGame());
 				for (const std::string& player : players)
 				{
 					SeparateEcon::CampaignData::PlayerState* peerProfile = separate.getPlayer(player);
 					if (!peerProfile) continue;
-					const std::string first = firstOfFaction.emplace(peerProfile->faction, player).first->second;
+					const std::string first = firstOfFaction.at(peerProfile->faction);
 					if (first == player) continue;
 					const SeparateEcon::CampaignData::PlayerState* firstProfile = separate.getPlayer(first);
 					const std::set<std::string> research = firstProfile->completedResearch;
@@ -7247,11 +7268,14 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 		if (privateArcs && month == 0)
 		{
 			arcPlayers.clear();
-			std::set<std::string> factions;
+			const std::map<std::string, std::string> firstOfFaction = coopFirstOfFaction(save);
 			for (const std::string& name : save->economyPlayers())
-				if (std::find(scriptPlayers.begin(), scriptPlayers.end(), name) != scriptPlayers.end()
-					&& factions.insert(save->getSeparateCampaign().getPlayerFaction(name)).second)
+			{
+				const auto first = firstOfFaction.find(save->getSeparateCampaign().getPlayerFaction(name));
+				if (first != firstOfFaction.end() && first->second == name
+					&& std::find(scriptPlayers.begin(), scriptPlayers.end(), name) != scriptPlayers.end())
 					arcPlayers.push_back(name);
+			}
 		}
 
 		// first we need to build a list of "valid" commands

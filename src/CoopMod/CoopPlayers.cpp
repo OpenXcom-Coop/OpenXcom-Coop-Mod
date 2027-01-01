@@ -542,6 +542,11 @@ void setStarted(bool started, bool campaign)
 	g_table.campaign = started && (campaign || g_table.campaign);
 }
 
+bool hasStarted()
+{
+	return tableCopy().started;
+}
+
 void setState(const std::vector<int>& seats, CoopPlayerState state)
 {
 	Table next = tableCopy();

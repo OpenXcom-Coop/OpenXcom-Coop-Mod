@@ -20,6 +20,7 @@
 #include <SDL.h>
 #include <atomic>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace OpenXcom
@@ -32,6 +33,7 @@ struct ChatMessage
 	std::string time;
 	std::string player;
 	std::string text;
+	int seat = -1; // who wrote it, for the colour of the name. -1 = the game itself
 	bool toSide = false; // coop: only the players of one side read it
 };
 
@@ -45,16 +47,20 @@ class ChatMenu
 	// coop: is this point (the game's screen coordinates, where draw() puts the window) inside the chat window?
 	bool containsPoint(double x, double y) const;
 	void draw(SDL_Surface* screen);
-	void addMessage(std::string time, std::string player, std::string text, bool toSide = false);
+	void addMessage(std::string time, std::string player, std::string text, bool toSide = false, int seat = -1);
 	// coop: with players on both sides and an ally here, a message goes to the own side or to everybody (TAB). Else to everybody
 	bool hasSides() const;
 	bool writesToSide() const;
 	void clearMessages();
+	// coop: the player in seat @a from has seat @a to now, -1 = is gone and the place is free: the lines follow
+	void changeSeat(int from, int to);
 	void drawMiniChat(SDL_Surface* screen);
 	void updateMiniChat();
 	void update();
 	// coop: read-only view of the chat lines (the synced_options_state probe)
 	const std::vector<ChatMessage>& getMessages() const;
+	// coop: top and height of every line in the open window, as drawn last (the chat_lines probe)
+	const std::vector<std::pair<int, int> >& getDrawnLines() const { return _drawn; }
 	// coop: this player says it: a line here and a message to the other players
 	void say(const std::string& text);
 	// coop: a local system line (the synced-option change), stamped with this machine's time
@@ -71,7 +77,13 @@ class ChatMenu
 	bool _toAll = false; // coop: the switch, for a game with sides
 	OpenXcom::Font* _font;
 	OpenXcom::Game* _game;
+	/// Where the next letter goes.
+	struct Pen { int x, y; };
 	void drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth);
+	void drawText(SDL_Surface* screen, const std::string& text, Pen& pen, int left, int maxWidth, const SDL_Color* colors = nullptr);
+	int drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTime, int x, int y, int maxWidth);
+	int rowHeight() const;
+	std::vector<std::pair<int, int> > _drawn; // top and height of every line in the window, as drawn last
 	std::string getCurrentTime();
 	std::string senderText(const ChatMessage& msg) const;
 };

@@ -279,7 +279,7 @@ int party()
 		paths += joiner->name + " in " + std::to_string(joiner->tookMs) + " ms (" + (joiner->result.link ? joiner->result.link->describe() : "none") + ") ";
 	std::cout << "  " << paths << std::endl;
 
-	expectListed("", 0, "with three guests");
+	expectListed("4/4", 0, "with three guests");
 	expectError("Fourth", RoomService::GAME_FULL, "with three guests");
 	expectPackets({&direct, &relayed}, "with three guests");
 	expectListed("3/4", 45000 - msSince(joinStart), "once the host gave up on a joiner");

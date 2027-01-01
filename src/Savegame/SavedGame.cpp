@@ -379,7 +379,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 			storedOwnerId, _coop && (_campaignType == CoopCampaignType::Shared
 				|| isSeparateSingleWorld()));
 	}
-	// Player profiles are the one-world Separate model; PvP keeps none.
+	// Player profiles are the one-world Separate model; a PvP campaign with one X-COM player keeps none.
 	if (isSeparateCoopCampaign())
 	{
 		_separateCampaign.reconcilePlayerNames(economyPlayers());
@@ -1005,7 +1005,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 			storedOwnerId, _coop && (_campaignType == CoopCampaignType::Shared
 				|| isSeparateSingleWorld()));
 	}
-	// Player profiles are the one-world Separate model; PvP keeps none.
+	// Player profiles are the one-world Separate model; a PvP campaign with one X-COM player keeps none.
 	if (isSeparateCoopCampaign())
 	{
 		_separateCampaign.reconcilePlayerNames(economyPlayers());
@@ -2194,15 +2194,30 @@ int64_t SavedGame::getFunds() const
 
 bool SavedGame::isSeparateCoopCampaign() const
 {
-	// PvP (game mode 2/3) is stored with the Separate type but keeps one wallet, global research and no player
-	// profiles.
-	const int mode = CoopSide::gamemode(this);
-	return _coop && _campaignType == CoopCampaignType::Separate && mode != 2 && mode != 3;
+	// PvP (game mode 2/3) is stored with the Separate type. With one X-COM player it keeps one wallet, global
+	// research and no player profiles.
+	return _coop && _campaignType == CoopCampaignType::Separate
+		&& (!CoopSide::isPvpMode(CoopSide::gamemode(this)) || hasSeveralXcomPlayers());
+}
+
+bool SavedGame::hasSeveralXcomPlayers() const
+{
+	int players = 0;
+	for (const std::string& name : _coopPlayers)
+		if (!name.empty() && !CoopSide::playerPlaysAliens(this, name) && ++players > 1)
+			return true;
+	return false;
 }
 
 std::vector<std::string> SavedGame::economyPlayers() const
 {
-	return _coopPlayers;
+	if (!CoopSide::isPvpMode(CoopSide::gamemode(this)) || !isSeparateCoopCampaign())
+		return _coopPlayers;
+	std::vector<std::string> players;
+	for (const std::string& name : _coopPlayers)
+		if (!name.empty() && !CoopSide::playerPlaysAliens(this, name))
+			players.push_back(name);
+	return players;
 }
 
 bool SavedGame::isSeparateSingleWorld() const
@@ -2217,6 +2232,10 @@ bool SavedGame::isSeparateSingleWorld() const
 std::string SavedGame::getSeparateFundsContextPlayer() const
 {
 	if (!_separateFundsContext.empty()) return _separateFundsContext;
+	// coop: an alien player has no wallet and no profile. Work on its machine that names no player is X-COM's, and
+	// counts for the first X-COM player, as it counts for the host of a cooperative campaign.
+	if (pvpOneWorldAlienHere() && isSeparateCoopCampaign())
+		return economyPlayers().front();
 	std::string playerName = connectionTCP::seatName(connectionTCP::localSeat());
 	if (!playerName.empty()) return playerName;
 	int seat = connectionTCP::coop_save_owner_player_id;
@@ -2227,13 +2246,9 @@ std::string SavedGame::getSeparateFundsContextPlayer() const
 
 bool SavedGame::usesSeparatePrivateResearch() const
 {
-	// The single place that decides whether research is private. PvP (coop
-	// game modes 2 and 3) keeps the global list.
-	if (!_coop || _campaignType != CoopCampaignType::Separate)
-		return false;
-	if (CoopSide::isPvpMode(CoopSide::gamemode(this)))
-		return false;
-	return !_separateCampaign.isResearchSharingEnabled();
+	// The single place that decides whether research is private. A PvP campaign
+	// with one X-COM player keeps the global list.
+	return isSeparateCoopCampaign() && !_separateCampaign.isResearchSharingEnabled();
 }
 
 std::string SavedGame::getSeparateResearchContextPlayer() const
@@ -2846,7 +2861,8 @@ CoopPracticeBattleHidden::~CoopPracticeBattleHidden()
  */
 void SavedGame::setUfopediaRuleStatus(const std::string &ufopediaRule, int newStatus)
 {
-	if (isSeparateCoopCampaign())
+	// coop: what an alien player reads is not read by an X-COM player
+	if (isSeparateCoopCampaign() && !pvpOneWorldAlienHere())
 	{
 		_separateCampaign.setUfopediaRuleStatus(
 			getSeparateFundsContextPlayer(), ufopediaRule, newStatus);
@@ -3682,7 +3698,7 @@ void SavedGame::getDependableFacilities(std::vector<RuleBaseFacility *> & depend
  */
 int SavedGame::getUfopediaRuleStatus(const std::string &ufopediaRule)
 {
-	if (isSeparateCoopCampaign())
+	if (isSeparateCoopCampaign() && !pvpOneWorldAlienHere())
 	{
 		int status = 0;
 		if (_separateCampaign.getUfopediaRuleStatus(

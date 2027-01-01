@@ -158,28 +158,23 @@ void prepareBattleOffer(Game* game, int gamemode);
 /// past Handshake.
 void emitPreparedOffer(Game* game);
 
-/// HOST: REJOIN-RESTREAM entry, called from
-/// connectionTCP::streamSkirmishBattleToClient() (the re-targeted #93
-/// skirmish-rejoin path) once a client reconnects to a co-op battle the host
-/// kept alive (paused) through a mid-`Active`-battle peer leave (`phase==Active &&
-/// peerAbsent==true`). Unlike prepareBattleOffer()/emitPreparedOffer(), this
-/// does NOT call initBattleAuthority() and does NOT mint a new battleId or
-/// re-run assignSeatsAndFactions() - the paused battle already carries every
-/// seat's faction/coop tag and BattleAuthority's own battleId/seat-faction
-/// store/turnMode from its original generation, all deliberately spared by
-/// the peer-leave teardown-reset carve-out, so this reuses them verbatim (`resumed`
-/// offers advertise the SAME battleId - "same battle, not a copy"). Sends a
-/// `battle_offer{resumed:true}` and moves phase back to Handshake (peerAbsent
-/// stays set until onReady() below actually succeeds). From onOffer() /
-/// onBlobChunkAppended() / onAccept() / onReady() onward this is the exact
-/// same handshake a fresh battle start uses - ONE code path for
-/// join-fresh/resume/rejoin/desync-recover.
+/// HOST: the battle for the player at @a seat, who has asked for it: the one that starts now, the one that was loaded from disk, or the
+/// running one as it stands. A running battle goes out between two actions, so the offer may wait for offerWaitingBattles().
+void offerBattleTo(Game* game, int seat);
+/// HOST, every frame: the offers that had to wait.
+void offerWaitingBattles(Game* game);
+
+/// HOST: the running battle for one player who comes back to it, or whose copy was wrong (@a resync). It is the same battle, not a
+/// new one: battleId, seats and sides, turn mode and the END TURN presses stay as they are. Sends a
+/// `battle_offer{resumed:true}`.
 ///
-/// No-op (logs) unless this machine is the host, has a live SavedBattleGame,
-/// and the battle is paused exactly the way a peer leave leaves it - a fresh join
-/// (phase==Idle) still goes through offerBattle()/prepareBattleOffer(), and
-/// phase==Handshake/Ended ignore a rejoin offer (an idempotence guard).
-void offerRejoinBattle(Game* game);
+/// When nobody else has the battle, the phase goes back to Handshake until that player has loaded it. When others have it, it
+/// stays Active for them: what has changed since the last event goes out first, the offer names that event as `streamSeq`, and
+/// the returning player goes on with the event behind it. Nothing is reset, and nobody else loads anything.
+///
+/// No-op (logs) unless this machine is the host, has a live SavedBattleGame, and the battle is paused (peerAbsent).
+/// peerAbsent stays set until everybody is in the battle again (onReady()).
+void offerRejoinBattle(Game* game, int seat, bool resync = false);
 
 /// HOST: DISK-RESUME entry, called from the host's
 /// resume_ack battle-eligible fork (connectionTCP.cpp) once a menu-loaded coop
@@ -205,7 +200,7 @@ void offerRejoinBattle(Game* game);
 /// other Idle moment - a fresh join still goes through
 /// offerBattle()/prepareBattleOffer()), and there is a live loaded
 /// SavedBattleGame.
-void offerResumedBattle(Game* game);
+void offerResumedBattle(Game* game, int seat);
 
 /// HOST: the path where a prepared-but-not-yet-emitted battle never
 /// starts (BriefingState's no-aliens arm - a battle with zero live aliens
@@ -403,6 +398,17 @@ void onBlobChunkAppended(Game* game);
 
 // ----- host-inbound handlers -----
 
+/// HOST: that player is gone, and what was on its way to it with it. The others' offers stay.
+void onPlayerLeft(int seat);
+/// HOST: one of several players has the battle that starts, and another one still loads it. The soldiers can be equipped
+/// meanwhile. Turn 1, every order and every END TURN wait until everybody has it.
+bool startWaits();
+/// HOST: whether the player at @a seat has the battle and does not load it.
+bool seatLoaded(int seat);
+
+/// CLIENT: the host has called off the battle that starts, because somebody could not load it.
+void onCancelled(Game* game, const Json::Value& cancelled);
+
 /// HOST: battle_accept received. Starts the blob stream via the surviving
 /// map_result_data/WAIT_MAP_SENDER carrier.
 void onAccept(Game* game, const Json::Value& accept);
@@ -427,14 +433,6 @@ void onReady(Game* game, const Json::Value& ready);
 /// state, the host's pending saveBlob-hash state) so a mid-handshake
 /// disconnect cannot leak into the next session.
 void resetPendingState();
-
-/// coop: the UDP twin's partner-loss record. handleUdpRemotePeerLost() (the UDP monitor
-/// thread) calls latchFreshStartLostUdp() before its own clearNetworkSessionQueues() resets the authority and the pending
-/// offer; it records whether a FRESH co-op battle start (a stage-2 offer included) was in flight on the host.
-void latchFreshStartLostUdp();
-
-/// coop: connectionTCP::disconnectTCP() (main thread) reads and clears that record, once per call.
-bool consumeFreshStartLostUdp();
 
 /// coop: true on the host while an in-memory rejoin offer (offerRejoinBattle()) is in flight.
 /// connectionTCP::disconnectTCP() and the UDP twin (handleUdpRemotePeerLost()) read it before their reset.

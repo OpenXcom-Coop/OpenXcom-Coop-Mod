@@ -12,7 +12,8 @@ def main():
 
     assert "isResearchedForPlayer" in header
     assert "isResearchedForBase" in header
-    assert "_campaignType != CoopCampaignType::Separate" in impl
+    assert "return _coop && _campaignType == CoopCampaignType::Separate" in impl
+    assert "return isSeparateCoopCampaign() && !_separateCampaign.isResearchSharingEnabled();" in impl
     assert "_separateCampaign.hasCompletedResearch(playerName, research)" in impl
     assert "base->getOwnerPlayerName()" in impl
     print("PASS Separate research queries use player names and base ownership with non-Separate fallback")

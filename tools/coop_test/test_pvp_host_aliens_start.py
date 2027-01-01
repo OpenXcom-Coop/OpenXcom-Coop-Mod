@@ -393,7 +393,12 @@ def running_bad(host, client):
     d0 = date(geo(host))
     moved, s = wait(lambda: date(geo(host)) > d0, RUN_S, 0.25)
     bad += [] if moved else [f"host date stayed {d0} for {RUN_S} s at speed index 1"]
-    h1, c, h2 = date(geo(host)), date(geo(client)), date(geo(host))
+    # the host's step is on its way for some milliseconds, and the read above can fall right into them
+    for _ in range(5):
+        h1, c, h2 = date(geo(host)), date(geo(client)), date(geo(host))
+        if h1 <= c <= h2:
+            break
+        time.sleep(0.05)
     bad += [] if h1 <= c <= h2 else [f"client date {c} outside the host reads {h1} .. {h2}"]
     q(host, "geo_set_speed", idx=0)
     return bad, {"d0": d0, "movedS": s, "host": [h1, h2], "client": c}
