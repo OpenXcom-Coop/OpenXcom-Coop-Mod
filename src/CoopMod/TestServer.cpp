@@ -14012,9 +14012,10 @@ bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value&
 
 /**
  * Geoscape ally-marker hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
- *  peer_marks  read-only: for each of the twelve '+' markers of the geoscape on the stack (the six speed buttons, 5 Secs
- *              to 1 Day, then the six toolbar buttons, Intercept to Funding) its text, whether it is visible and every
- *              colour in its drawn surface; the partner's reported speed button and screen, how long ago its last
+ *  peer_marks  read-only: for each of the twelve buttons with '+' markers of the geoscape on the stack (the six speed
+ *              buttons, 5 Secs to 1 Day, then the six toolbar buttons, Intercept to Funding) the text of its marks, whether
+ *              they are visible and every colour in their drawn surfaces, shownSeats = the players whose marks stand there
+ *              and seatColours = the colours of each one's mark; the partner's reported speed button and screen, how long ago its last
  *              time packet came, and this machine's own selected speed.
  * Returns true if @a cmd was ours.
  */
@@ -14033,16 +14034,33 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	Json::Value marks(Json::arrayValue);
 	for (int i = 0; i < 12; ++i)
 	{
-		Text* mark = geo->getPeerMarker(i);
 		Json::Value m(Json::objectValue);
 		m["index"] = i;
 		m["button"] = i < 6 ? "speed" : "screen";
-		m["text"] = mark->getText();
-		m["visible"] = mark->getVisible();
+		m["shownSeats"] = Json::Value(Json::arrayValue);
+		for (int seat : CoopPlayers::others())
+			if (geo->getPeerButton(seat) == i)
+				m["shownSeats"].append(seat);
+		std::string text;
+		bool visible = true;
 		bool used[256] = {};
-		for (int y = 0; y < mark->getHeight(); ++y)
-			for (int x = 0; x < mark->getWidth(); ++x)
-				used[mark->getPixel(x, y)] = true;
+		m["seatColours"] = Json::Value(Json::arrayValue);
+		for (Text* mark : geo->getPeerMarkers(i))
+		{
+			bool usedHere[256] = {};
+			text += mark->getText();
+			visible = visible && mark->getVisible();
+			for (int y = 0; y < mark->getHeight(); ++y)
+				for (int x = 0; x < mark->getWidth(); ++x)
+					used[mark->getPixel(x, y)] = usedHere[mark->getPixel(x, y)] = true;
+			Json::Value colours(Json::arrayValue);
+			for (int c = 1; c < 256; ++c)
+				if (usedHere[c])
+					colours.append(c);
+			m["seatColours"].append(colours);
+		}
+		m["text"] = text;
+		m["visible"] = visible;
 		Json::Value positions(Json::arrayValue);
 		for (int c = 1; c < 256; ++c)
 			if (used[c])
