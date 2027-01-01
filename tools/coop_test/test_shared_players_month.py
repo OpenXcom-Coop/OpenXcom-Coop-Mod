@@ -82,6 +82,24 @@ def at_menu(gc):
     return stack(gc) == ["MainMenuState"]
 
 
+def stranger_stays_out(r, p):
+    """The host opens the save. All but the last player join, and a stranger in the place of the last one."""
+    last = seats(p)[-1]
+    p.open_save(SAVE)
+    for n in seats(p)[1:-1]:
+        p.join(n)
+    right, p.names = p.names, p.names[:-1] + (STRANGER,)
+    p.join_start(last)
+    p.names = right
+    time.sleep(STAY_S)
+    lobby = p.host.ok({"cmd": "lobby_state"})
+    texts = [w["text"] for w in p.seat(last).ok({"cmd": "list_widgets"})["widgets"] if w.get("text")]
+    ok = not lobby["startEligible"] and not any(STRANGER in str(row) for row in lobby["players"]) \
+        and not session.has_state(p.seat(last), "LobbyMenu")
+    r.check("names", ok, {"lobby of the host": lobby, "screen of the stranger": [stack(p.seat(last)), texts]})
+    assert until(lambda: at_menu(p.seat(last))), stack(p.seat(last))
+
+
 def main():
     with party.Party("spmonth", players=GAMES, transport="tcp") as p:  # over UDP a host takes nobody in after a refusal
         p.start_campaign("shared")
@@ -139,19 +157,7 @@ def main():
             return r.result()
 
         # names
-        p.open_save(SAVE)
-        for n in seats(p)[1:-1]:
-            p.join(n)
-        right, p.names = p.names, p.names[:-1] + (STRANGER,)
-        p.join_start(last)
-        p.names = right
-        time.sleep(STAY_S)
-        lobby = p.host.ok({"cmd": "lobby_state"})
-        texts = [w["text"] for w in p.seat(last).ok({"cmd": "list_widgets"})["widgets"] if w.get("text")]
-        ok = not lobby["startEligible"] and not any(STRANGER in str(row) for row in lobby["players"]) \
-            and not session.has_state(p.seat(last), "LobbyMenu")
-        r.check("names", ok, {"lobby of the host": lobby, "screen of the stranger": [stack(p.seat(last)), texts]})
-        assert until(lambda: at_menu(p.seat(last))), stack(p.seat(last))
+        stranger_stays_out(r, p)
 
         # resume
         p.join(last)

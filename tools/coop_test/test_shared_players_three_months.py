@@ -5,14 +5,16 @@ The rows of the other files are run as they are, their text is there. New here i
 campaign, that the clock runs through every day, and that after each part all four worlds are equal and no machine has
 asked for a repair (`no repair` rows).
 
+  start    everybody watches the host place and name the first base.
   month 1  who owns the starting soldiers and those an event brings, orders of everybody and their answers, a soldier as a
            gift, pointers on the globe, a day with a slow line. Then a battle with a full craft: one player says NO to the
            landing and one says YES, everybody walks a soldier, the last alien falls, everybody reads the page.
-           The month ends. The host saves, everybody leaves, and the same four go on.
+           The month ends. The host saves, everybody leaves, a stranger is not let in, and the same four go on.
   month 2  all four equip soldiers from one pile. A battle with aliens that shoot back: player 4's game ends in turn 1,
            player 4 comes back and turns 2 and 3 are played by everybody. Everybody votes to leave. The month ends.
-  month 3  player 3 builds a second base. Aliens attack the first one, everybody defends it and it stands. Player 2's game
-           ends on the globe and player 2 comes back. The month ends.
+  month 3  player 3 builds a second base. Aliens attack the first one, everybody defends it and it stands. Player 2 gets a
+           soldier, player 2's game ends at the same moment on the globe, and player 2 comes back. The month ends.
+  the end  aliens attack the first base again, everybody votes to leave, and only the second base is left.
 
 EVIDENCE line per row, then PASS / FAIL. After a red row of a battle or a month the next ones have nothing to build on, so
 the test ends there. Exit 0 iff every row passes, else 1.
@@ -32,13 +34,13 @@ import test_shared_players_globe as globe  # noqa: E402
 import test_shared_players_month as months  # noqa: E402
 import test_shared_players_orders as orders  # noqa: E402
 import test_shared_players_owners as own  # noqa: E402
+import test_shared_players_start as first  # noqa: E402
 from harness import LAND_LAT, LAND_LON, NO_AUTO_EQUIP  # noqa: E402
 from shared_players import (Rows, answer_reports, asked, back_again, box_text, end_turn, fighters, fly_to_site, hire,  # noqa: E402
-                            in_battle, load, seats, skyranger, soldiers_of, stack, until)
+                            in_battle, load, pick_site, seats, skyranger, soldiers, soldiers_of, stack, type_text, until)
 
 GAMES = 4
 
-SAVE = "four_players_three_months.sav"
 PRODUCT = "STR_LASER_PISTOL"
 SECOND_BASE = "SecondBase"
 BATTLE_S, MONTH_S, BACK_S = 60, 900, 90
@@ -127,6 +129,24 @@ class Run:
                   {"month, money, monthly numbers": [months.month(gc) for gc in p.all]})
         self.same(name)
 
+    def start(self):
+        p = self.p
+        p.lobby("shared")
+        p.ready()
+        p.press_start()
+        p.host.wait_for("the host's site pick", lambda: session.has_state(p.host, "BuildNewBaseState"))
+        watch = until(lambda: all(first.site(gc)["watch"]["open"] for gc in p.clients), first.FAST_S)
+        pick_site(p.host)
+        type_text(p.host, gear.BASE)
+        named = until(lambda: all(first.field(gc) == gear.BASE for gc in p.all), first.FAST_S)
+        pins = [first.pin(gc) for gc in p.clients]
+        self.need("everybody watches the first base", watch and named and pins[0][0] and all(x == pins[0] for x in pins),
+                  {"names": [first.field(gc) for gc in p.all], "pins": pins, "stacks": [stack(gc) for gc in p.all]})
+        session.click_widget_ready(p.host, "OK")
+        p.begin()
+        p.slow_clock()
+        self.same("the start")
+
     def month_1(self):
         p, r = self.p, self.r
         r.run("start_deal", own.row_start_deal, p)
@@ -167,13 +187,16 @@ class Run:
     def save_and_go_on(self):
         p = self.p
         before = battle.owners(p.host), months.month(p.host)
-        p.host.ok({"cmd": "save_game", "file": SAVE})
+        p.host.ok({"cmd": "save_game", "file": months.SAVE})
         for gc in p.clients + [p.host]:
             gc.ok({"cmd": "disconnect_to_menu"})
         ok = until(lambda: all(months.at_menu(gc) for gc in p.all), 30)
         self.need("everybody has left", ok, {"stacks": [stack(gc) for gc in p.all]})
         p.transport = "tcp"     # a host on a direct UDP port takes nobody in again, and players come back later on
-        p.resume(SAVE)
+        months.stranger_stays_out(self.r, p)
+        p.join(seats(p)[-1])
+        p.ready()
+        p.press_resume()
         ok = until(lambda: all((battle.owners(gc), months.month(gc)) == before for gc in p.all))
         self.need("the same four go on", ok, {"before": before, "after": [
             [battle.owners(gc), months.month(gc)] for gc in p.all]})
@@ -211,25 +234,49 @@ class Run:
     def month_3(self):
         p = self.p
         p.seat(2).ok({"cmd": "build_new_base", "lon": LAND_LON, "lat": LAND_LAT, "name": SECOND_BASE, "liftX": 2, "liftY": 2})
-        bases = lambda gc: [b["name"] for b in gc.ok({"cmd": "geo_state"})["bases"]]  # noqa: E731
         ok = until(lambda: all(SECOND_BASE in bases(gc) for gc in p.all))
         self.need("player 3 builds a base", ok, {"bases": [bases(gc) for gc in p.all]})
 
-        ufo = p.host.ok({"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT", "mission": "STR_ALIEN_RESEARCH",
-                         "region": "STR_NORTH_AMERICA", "race": "STR_SECTOID", "trajectory": "P0", "state": "flying"})
-        p.host.ok({"cmd": "trigger_base_defense", "ufo_id": ufo["ufo_id"]})
-        self.to_battle("the defence", battle.owners(p.host))
+        self.base_attacked("the defence")
         PB.pin_aliens(p)
         PB.everybody_steps(p)
         self.r.check("the defence: a turn of everybody", end_turn(p), {"stacks": [stack(gc) for gc in p.all]})
         self.won("the defence")
         self.need("the base stands", all(len(bases(gc)) == 2 for gc in p.all), {"bases": [bases(gc) for gc in p.all]})
 
+        had, given = soldiers(p.host), soldiers_of(p.host, 3)[-1]
+        p.seat(3).ok({"cmd": "gift", "name": had[given][1], "owner": 1})
         self.away("on the globe", 1, "GeoscapeState")
+        now = [soldiers(gc) for gc in p.all]
+        self.r.check("the gift is done for all or for nobody", all(x == now[0] for x in now) and now[0][given][0] in (1, 3)
+                     and {i: x for i, x in now[0].items() if i != given} == {i: x for i, x in had.items() if i != given},
+                     {"soldier": given, "owners": [x[given][0] for x in now]})
+        p.seat(1).cmd({"cmd": "dismiss_notice"})     # open only if the game ended after the soldier had come
         self.same("everybody is back on the globe")
         hired = months.everybody_hires(p)
         self.r.check("everybody hires again", hired, {})
         self.rest_of_the_month("month 3")
+
+    def the_end(self):
+        p = self.p
+        self.base_attacked("the lost base")
+        p.leave_battle()
+        p.wait_globe()
+        ok = until(lambda: all(bases(gc) == [SECOND_BASE] for gc in p.all), 60)
+        self.need("only the second base is left", ok, {"bases": [bases(gc) for gc in p.all]})
+        self.same("the lost base")
+
+    def base_attacked(self, name):
+        """Aliens land at the first base: every soldier there is in the battle."""
+        p = self.p
+        ufo = p.host.ok({"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT", "mission": "STR_ALIEN_RESEARCH",
+                         "region": "STR_NORTH_AMERICA", "race": "STR_SECTOID", "trajectory": "P0", "state": "flying"})
+        p.host.ok({"cmd": "trigger_base_defense", "ufo_id": ufo["ufo_id"]})
+        self.to_battle(name, battle.owners(p.host))
+
+
+def bases(gc):
+    return [b["name"] for b in gc.ok({"cmd": "geo_state"})["bases"]]
 
 
 def _in(seconds):
@@ -239,12 +286,10 @@ def _in(seconds):
 def main():
     options = dict(NO_AUTO_EQUIP, battleAutoEnd=False)
     with party.Party("spmonths", players=GAMES, mods=(own.MOD,), options=options, relay=range(1, GAMES)) as p:
-        p.start_campaign("shared")
-        p.slow_clock()
         r = Rows()
         run = Run(p, r)
         try:
-            for part in (run.month_1, run.save_and_go_on, run.month_2, run.month_3):
+            for part in (run.start, run.month_1, run.save_and_go_on, run.month_2, run.month_3, run.the_end):
                 t0 = geo.time.time()
                 part()
                 print(f"PART {part.__name__}: {geo.time.time() - t0:.0f} s", flush=True)

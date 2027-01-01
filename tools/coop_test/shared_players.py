@@ -213,6 +213,8 @@ def end_turn(p, timeout=90):
         for gc in p.all:
             if stack(gc)[-1:] == ["NextTurnState"]:
                 gc.cmd({"cmd": "close_nextturn"})
+            elif stack(gc)[-1:] == ["InfoboxOKState"]:      # somebody panics
+                gc.cmd({"cmd": "click_widget", "match": "ok"})
         now = [gc.ok({"cmd": "battle_state"}) for gc in p.all]
         return all((b["side"], b["turn"]) == (0, turn + 1) for b in now) and all(
             stack(gc)[-1:] == ["BattlescapeState"] for gc in p.all)
