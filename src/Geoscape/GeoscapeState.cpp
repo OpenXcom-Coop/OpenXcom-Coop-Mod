@@ -443,26 +443,26 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 	// corner of a button for every OTHER player currently "there":
 	//  - their selected speed button while they are on the geoscape, or
 	//  - the toolbar button (Intercept/Bases/Graphs/Ufopaedia/Options/Funding)
-	//    they have navigated into. Two allies on the same button -> "++", etc.
+	//    they have navigated into. Two allies on the same button -> "++", each in its own colour.
 	// Colour/contrast are (re)applied every think() in updatePeerSpeedIndicators():
 	// the ally's player colour for an active ally, yellow for a busy one. Added last
 	// so they draw on top of the buttons.
-	TextButton* speedButtons[6] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day };
-	TextButton* screenButtons[6] = { _btnIntercept, _btnBases, _btnGraphs, _btnUfopaedia, _btnOptions, _btnFunding };
-	for (int i = 0; i < 6; ++i)
+	TextButton* peerButtons[12] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day,
+		_btnIntercept, _btnBases, _btnGraphs, _btnUfopaedia, _btnOptions, _btnFunding };
+	for (int button = 0; button < 12; ++button)
 	{
-		_peerSpeedMarker[i] = new CoopPlayerText(speedButtons[i]->getWidth() - 2, 9, speedButtons[i]->getX(), speedButtons[i]->getY());
-		_peerScreenMarker[i] = new CoopPlayerText(screenButtons[i]->getWidth() - 2, 9, screenButtons[i]->getX(), screenButtons[i]->getY());
-
-		CoopPlayerText* markers[2] = { _peerSpeedMarker[i], _peerScreenMarker[i] };
-		for (CoopPlayerText* m : markers)
+		for (int i = 0; i < COOP_MAX_SEATS - 1; ++i)
 		{
+			CoopPlayerText* m = _peerMarker[button][i] =
+				new CoopPlayerText(peerButtons[button]->getWidth() - 2, 9, peerButtons[button]->getX(), peerButtons[button]->getY());
 			add(m, "text", "geoscape");
 			m->setSmall();
 			m->setAlign(ALIGN_RIGHT);
 			// Initial look; updatePeerSpeedIndicators() overrides colour/contrast each think.
 			m->setColor(Palette::blockOffset(15) + 5);
 			m->setHighContrast(true);
+			m->setText("+");
+			m->setWidth(m->getWidth() - i * m->getTextWidth()); // each further mark stands left of the one before
 			m->setText("");
 		}
 	}
@@ -2142,85 +2142,56 @@ void GeoscapeState::timeDisplay()
  */
 void GeoscapeState::updatePeerSpeedIndicators()
 {
-	int speedCounts[6] = { 0, 0, 0, 0, 0, 0 };
-	int screenCounts[6] = { 0, 0, 0, 0, 0, 0 };
-	bool speedBusy[6] = { false, false, false, false, false, false };
-
-	if (_game->getCoopMod()->getCoopStatic())
-	{
-		// peerFocusScreen: -1 = on the geoscape (use the selected speed), else the
-		// 0..5 toolbar-button index the peer has navigated into.
-		int screen = _game->getCoopMod()->peerFocusScreen.load();
-		if (screen >= 0 && screen < 6)
-		{
-			// One teammate for now; this naturally sums when more peers are added.
-			screenCounts[screen] += 1;
-		}
-		else
-		{
-			const std::string& id = _game->getCoopMod()->peerTimeSpeedId;
-			int idx = -1;
-			if (id == "_btn5Secs") idx = 0;
-			else if (id == "_btn1Min") idx = 1;
-			else if (id == "_btn5Mins") idx = 2;
-			else if (id == "_btn30Mins") idx = 3;
-			else if (id == "_btn1Hour") idx = 4;
-			else if (id == "_btn1Day") idx = 5;
-
-			if (idx >= 0)
-			{
-				speedCounts[idx] += 1;
-				// Mark the ally "busy" (yellow) when they are away from the geoscape (no
-				// recent heartbeat) with no known sub-screen: time is frozen and we don't
-				// know where they went. Same grace as the host's freeze gate, so the
-				// marker turns yellow exactly when time stops.
-				const Uint32 grace = 1000;
-				if (SDL_GetTicks() - _game->getCoopMod()->lastPeerTimePacketMs.load() > grace)
-					speedBusy[idx] = true;
-			}
-		}
-	}
-
 	const Uint8 markerRed = Palette::blockOffset(15) + 5;     // active ally without a player colour ("red"/pink)
 	const Uint8 markerYellow = Palette::blockOffset(15) + 10; // busy ally (renders yellow); tunable
-	// An active ally's marks are drawn in the ally's player colour on this screen's palette.
-	Uint8 allyShades[CoopPlayerColours::SHADES];
-	const std::vector<int> allySeats = CoopPlayers::others();
-	const bool allyColour = !allySeats.empty() && getPlayerShades(allySeats.front(), allyShades);
-	auto active = [&](CoopPlayerText* m)
+	int used[12] = {};
+	// A button's marks stand at its right end: from the last seat to the first they read from left to right in the order
+	// of the seats.
+	const std::vector<int> seats = CoopPlayers::others();
+	for (auto seat = seats.rbegin(); seat != seats.rend(); ++seat)
 	{
-		if (allyColour)
+		const int button = getPeerButton(*seat);
+		if (button < 0 || used[button] >= COOP_MAX_SEATS - 1)
+			continue;
+		CoopPlayerText* mark = _peerMarker[button][used[button]++];
+		mark->setText("+");
+		// Mark the ally "busy" (yellow) when they are away from the geoscape (no recent heartbeat) with no known
+		// sub-screen: time is frozen and we don't know where they went. Same grace as the host's freeze gate, so the
+		// marker turns yellow exactly when time stops.
+		const Uint32 grace = 1000;
+		const bool busy = button < 6 && SDL_GetTicks() - CoopPlayers::clock(*seat).heardAt > grace;
+		// An active ally's mark is drawn in the ally's player colour on this screen's palette.
+		Uint8 allyShades[CoopPlayerColours::SHADES];
+		if (!busy && getPlayerShades(*seat, allyShades))
 		{
-			m->setPlayerShades(allyShades);
+			mark->setPlayerShades(allyShades);
+			continue;
 		}
-		else
-		{
-			m->clearPlayerShades();
-			m->setColor(markerRed);
-			m->setHighContrast(true);
-		}
-	};
-
-	for (int i = 0; i < 6; ++i)
-	{
-		_peerSpeedMarker[i]->setText(std::string(speedCounts[i], '+'));
-		if (speedBusy[i])
-		{
-			// Busy (yellow) markers use low contrast so the anti-aliased edge pixels stay
-			// close to the base colour instead of jumping to the cyan palette entries that
-			// high contrast's wider shade spread lands on.
-			_peerSpeedMarker[i]->clearPlayerShades();
-			_peerSpeedMarker[i]->setColor(markerYellow);
-			_peerSpeedMarker[i]->setHighContrast(false);
-		}
-		else
-		{
-			active(_peerSpeedMarker[i]);
-		}
-
-		_peerScreenMarker[i]->setText(std::string(screenCounts[i], '+'));
-		active(_peerScreenMarker[i]);
+		// Busy (yellow) markers use low contrast so the anti-aliased edge pixels stay close to the base colour instead of
+		// jumping to the cyan palette entries that high contrast's wider shade spread lands on.
+		mark->clearPlayerShades();
+		mark->setColor(busy ? markerYellow : markerRed);
+		mark->setHighContrast(!busy);
 	}
+	for (int button = 0; button < 12; ++button)
+	{
+		for (int i = used[button]; i < COOP_MAX_SEATS - 1; ++i)
+			_peerMarker[button][i]->setText("");
+	}
+}
+
+/**
+ * The button of the geoscape that shows where another player is (co-op).
+ * @param seat The player's seat.
+ * @return 0-5 the speed buttons (5 Secs to 1 Day) for a player on the geoscape, 6-11 the toolbar buttons (Intercept to
+ * Funding) for one who has navigated into that screen, -1 = nothing is known.
+ */
+int GeoscapeState::getPeerButton(int seat) const
+{
+	if (!_game->getCoopMod()->getCoopStatic())
+		return -1;
+	const CoopClock clock = CoopPlayers::clock(seat);
+	return clock.screen >= 0 && clock.screen < 6 ? 6 + clock.screen : CoopClockRule::speedIndex(clock.speed);
 }
 
 /**
@@ -8575,17 +8546,22 @@ int GeoscapeState::harnessClockSteps()
 }
 
 /**
- * Gets a co-op ally marker. For the test harness.
- * @param index 0-5 the speed buttons' markers (5 Secs to 1 Day), 6-11 the toolbar buttons' (Intercept to Funding).
- * @return The marker, or nullptr for another index.
+ * Gets the co-op ally markers of a button, from left to right. For the test harness.
+ * @param button As getPeerButton() counts them.
+ * @return The markers that are in use.
  */
-Text *GeoscapeState::getPeerMarker(int index) const
+std::vector<Text*> GeoscapeState::getPeerMarkers(int button) const
 {
-	if (index >= 0 && index < 6)
-		return _peerSpeedMarker[index];
-	if (index >= 6 && index < 12)
-		return _peerScreenMarker[index - 6];
-	return nullptr;
+	std::vector<Text*> marks;
+	if (button >= 0 && button < 12)
+	{
+		for (int i = COOP_MAX_SEATS - 2; i >= 0; --i)
+		{
+			if (!_peerMarker[button][i]->getText().empty())
+				marks.push_back(_peerMarker[button][i]);
+		}
+	}
+	return marks;
 }
 
 /**

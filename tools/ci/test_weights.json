@@ -198,6 +198,7 @@
   "test_gift_fresh": 4.0,
   "test_gift_receiver_arm": 37.0,
   "test_gift_rollback": 19.3,
+  "test_globe_marks_of_four": 20.0,
   "test_handshake": 10.1,
   "test_handshake_teardown": 25.6,
   "test_harness_port_publication": 0.2,

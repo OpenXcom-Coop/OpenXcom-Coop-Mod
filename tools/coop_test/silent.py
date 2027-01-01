@@ -55,7 +55,7 @@ NOT_MIRRORED = re.compile(
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
     r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
-    r"craft_error_messages|craft_assign|craft_equip|start_research|shared_cmd|pvp_funds_shown)"
+    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
@@ -67,12 +67,12 @@ SEAT_FIELDS = frozenset((
     "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
-SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "soldierOwners", "vehicleOwners"))
+SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners"))
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
-PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
+PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected", "shownSeats"))
 ENDS = ("DebriefingState", "SlideshowState", "CutsceneState", "StatisticsState")     # after the last battle
 BASE_PLACES = ("base", "baseId", "toBaseId")
 BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
