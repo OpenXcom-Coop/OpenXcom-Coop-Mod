@@ -46142,6 +46142,10 @@ void connectionTCP::oneClientLeft(int seat, unsigned line)
 	SharedEcon::onPeerLeft(seat);
 	_factionFinaleReadySeats.erase(seat);
 	session.onOneClientLeft(seat);
+	// This host has ended the game itself (SAVE & QUIT, ABANDON GAME, out of the lobby): the players go one after the other,
+	// and none of them is waited for, also while the way to the main menu still lies under a window that saves.
+	if (onConnect == -1)
+		return;
 	if (!session.lobbyClosed || coopPlayedToTheEnd(_game))
 		return;
 	// A battle that has not begun is kept too: the others load it, and the one who is missing gets it on coming back.
