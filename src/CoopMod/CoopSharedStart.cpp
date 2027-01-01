@@ -20,6 +20,7 @@
 #include "CoopNet.h"
 #include "CoopPlayers.h"
 #include "CoopStreams.h"
+#include "SeparateEcon.h"
 #include "connectionTCP.h"
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
@@ -209,6 +210,10 @@ void streamEarlyWorld(Game *game)
 
 bool streamWorldWhilePlacing(Game *game, int seat)
 {
+	if (SeparateEcon::worldWaitsForHostBase(game, seat))
+	{
+		return true;
+	}
 	// the caller answers a busy streamer itself, so the streamer is idle here
 	if (!hostPlacesFirstBase(game) || !beforeFirstMonth(game->getSavedGame()))
 	{

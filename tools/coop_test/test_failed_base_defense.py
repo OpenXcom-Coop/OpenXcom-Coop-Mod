@@ -151,7 +151,7 @@ def rejoin(x, n_h, ev):
         if session.has_state(h, "Profile"):
             ev["host profile_ok"] = q(h, {"cmd": "profile_ok"})
             time.sleep(0.5)
-        ev["n_h at RESUME"] = len(log(h))
+        ev["n_h at RESUME"] = n_h     # the wait ends by itself, so the defence may have started already
         ev["RESUME"] = session.press_back_when_shown(h, "host RESUME", codes=(60, 62))
     except Exception as e:  # a timed-out wait (Stop / TimeoutError) or a machine gone: partner_drops-5's own evidence
         ev["wait"] = short(e, 300)

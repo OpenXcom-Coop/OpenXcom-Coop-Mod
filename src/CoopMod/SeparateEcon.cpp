@@ -965,19 +965,29 @@ std::vector<std::string> playersWithoutBase(const SavedGame* save)
 {
 	std::vector<std::string> names;
 	if (!save) return names;
+	const bool starts = save->getMonthsPassed() == -1;
 	for (const std::string& name : save->getCoopPlayers())
 	{
 		if (name.empty() || CoopSide::playerPlaysAliens(save, name)) continue;
 		bool owns = false;
 		for (const Base* base : *save->getBases())
-			if (base && base->isOwnedByPlayer(name))
-			{
-				owns = true;
-				break;
-			}
+		{
+			if (!base || !base->isOwnedByPlayer(name)) continue;
+			// at the start the base of who still places it is there already, without a place or a name
+			if (starts && (base->getName().empty() || (base->getLongitude() == 0 && base->getLatitude() == 0))) continue;
+			owns = true;
+			break;
+		}
 		if (!owns) names.push_back(name);
 	}
 	return names;
+}
+
+bool hostPlacesFirstBase(const SavedGame* save)
+{
+	if (!save || save->getMonthsPassed() != -1) return false;
+	const std::vector<std::string> names = playersWithoutBase(save);
+	return std::find(names.begin(), names.end(), CoopPlayers::name(0)) != names.end();
 }
 
 namespace
@@ -985,6 +995,33 @@ namespace
 
 /// What the host sent last about the first bases, and to whom.
 std::string g_firstBasesSent;
+/// Who asked for the world while there was none to send.
+CoopSeatSet g_askedTooEarly;
+
+Json::Value firstBasesMessage(const SavedGame* save)
+{
+	Json::Value msg;
+	msg["state"] = "first_bases";
+	msg["missing"] = Json::Value(Json::arrayValue);
+	for (const std::string& name : playersWithoutBase(save))
+		msg["missing"].append(name);
+	return msg;
+}
+}
+
+bool worldWaitsForHostBase(Game* game, int seat)
+{
+	const SavedGame* save = game ? game->getSavedGame() : nullptr;
+	const bool waits = save && game->getCoopMod()->isSeparateCampaign() && hostPlacesFirstBase(save);
+	if (save && (waits || g_askedTooEarly.has(seat)))
+		CoopNet::sendTo(seat, firstBasesMessage(save));
+	if (waits && !g_askedTooEarly.has(seat))
+		Log(LOG_INFO) << "[coop] seat " << seat << " asks for the world while the host places its first base: it waits";
+	if (waits)
+		g_askedTooEarly.add(seat);
+	else
+		g_askedTooEarly.remove(seat);
+	return waits;
 }
 
 void sendFirstBases(Game* game)
@@ -996,11 +1033,7 @@ void sendFirstBases(Game* game)
 		g_firstBasesSent.clear();
 		return;
 	}
-	Json::Value msg;
-	msg["state"] = "first_bases";
-	msg["missing"] = Json::Value(Json::arrayValue);
-	for (const std::string& name : playersWithoutBase(save))
-		msg["missing"].append(name);
+	const Json::Value msg = firstBasesMessage(save);
 	// said again to a player who comes back
 	std::string said = msg.toStyledString();
 	for (int seat : CoopPlayers::connected())

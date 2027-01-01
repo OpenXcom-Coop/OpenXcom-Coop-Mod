@@ -22,6 +22,8 @@ from rendezvous_stub import RendezvousStub
 import join_checks as jc
 import session
 
+SILENT_SKIP = {2: "checks who gets into a game and when, and here the silent player would be the first who joins"}
+
 PASSWORD = "joinpw"
 UDP_SESSION = "harness-lan-s%d" % HARNESS_SLOT   # the direct UDP session key (one per harness lane)
 KEYS = iter(range(49341, 49370))                  # one lobby key per hosted lobby (in-process only)
