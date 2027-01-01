@@ -43,6 +43,8 @@
     "test_party_long_names",
     "test_party_repair_leave",
     "test_party_rooms",
+    "test_party_rooms_bad_line",
+    "test_party_rooms_bad_line_campaign",
     "test_party_save_missing",
     "test_party_slow_line",
     "test_party_traffic",
