@@ -260,7 +260,7 @@ void tellInChat(Game *game, const char *text, const std::string &name)
 		chat->addSystemMessage(game->getLanguage()->getString("STR_COOP_CHAT_SYSTEM"), game->getLanguage()->getString(text).arg(name));
 }
 
-/// HOST: the window about a player who has left the lobby while others stay. One that is still open gets the name too.
+/// HOST: the window about a player who has left the lobby. One that is still open gets the name too.
 void openLeftWindow(Game *game, const std::string &name)
 {
 	for (State *state : game->getStates())
@@ -275,6 +275,12 @@ void openLeftWindow(Game *game, const std::string &name)
 	}
 	g_left.assign(1, name);
 	game->pushState(new CoopState(COOP_DLG_PLAYER_HAS_LEFT));
+}
+
+/// HOST: does the end of the last connection open a window by itself? In the lobby of a custom battle it does.
+bool endHasItsWindow(Game *game)
+{
+	return connectionTCP::session.lobbyMode == 0 && !(game->getSavedGame() && game->getSavedGame()->getSavedBattle());
 }
 
 /// Is a window open in which this player can press READY?
@@ -322,7 +328,7 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 		}
 		else if (!host)
 			tellInChat(game, "STR_COOP_PLAYER_HAS_LEFT", event.name);
-		else if (beforeStart(game) && buttonThere(game) && CoopPlayers::connected().size() > 1)
+		else if (beforeStart(game) && buttonThere(game) && (CoopPlayers::connected().size() > 1 || !endHasItsWindow(game)))
 			openLeftWindow(game, event.name);
 	}
 	else
