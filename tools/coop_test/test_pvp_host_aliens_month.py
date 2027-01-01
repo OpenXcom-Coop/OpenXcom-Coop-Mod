@@ -48,6 +48,8 @@ import geo  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 KEY = "53333"
 HOST, CLIENT, BASE = "HostPlayer", "ClientPlayer", "XcomBase"
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_EventSync_Test")
