@@ -1042,11 +1042,11 @@ void noteReportContext(Game* game);
 /// (`saveBlob-<role>.yaml`); a non-empty @a peerBundlePath (the host's copy of the second player's report path) rides
 /// desync-info.json as `desync.peerBundlePath`. The defaults keep the second player's existing call unchanged.
 /// coop: a non-empty @a reportId (the desync's id, the same in both players' reports) rides desync-info.json as
-/// `desync.reportId`.
+/// `desync.reportId`. @a seat is the player whose copy was wrong (`desync.seat`, -1 = not known).
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
 	const std::string* saveBlobYaml = nullptr, const char* role = "client", const std::string& peerBundlePath = std::string(),
-	const std::string& reportId = std::string());
+	const std::string& reportId = std::string(), int seat = -1);
 
 /// coop: this machine's report of a campaign desync (issue #253): writes <user folder>/desync-reports/
 /// campaign-desync-<timestamp>.zip (desync-info.json with the battle report's header plus `desync.kind` "campaign",

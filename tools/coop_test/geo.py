@@ -117,7 +117,9 @@ def both_ready(host, client):
     clients (harness.machines)."""
     for gc in machines(host, client):
         co = gc.cmd({"cmd": "get_coop"})
-        if not (co.get("coopStatic") and co.get("lobbyClosed") and co.get("hasSave")):
+        # a client that came in through the lobby of a loaded save is not told that this lobby is closed
+        closed = co.get("lobbyClosed") or (gc is not host and co.get("sessionLocked"))
+        if not (co.get("coopStatic") and closed and co.get("hasSave")):
             return False
         if not on_geoscape(gc):
             return False

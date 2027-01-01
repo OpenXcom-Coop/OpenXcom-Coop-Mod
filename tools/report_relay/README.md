@@ -72,7 +72,7 @@ report cannot ping anyone.
 | 200 | `post created, bundle not attached`: the post exists but its zip could not be added. The relay tries to add a short note in the thread saying so. The report counts as sent. |
 | 400, 411, 415 | Bad request: missing or wrong header, part sizes that do not add up, too many screenshots, an empty description, or an empty body. |
 | 413 | Too large: a file over 20 MiB (`MAX_UPLOAD_BYTES`, Discord's limit per file), screenshots over `FEEDBACK_MAX_IMAGE_BYTES` together, a `meta` part over 32 KiB, or a message Discord refused for its size. |
-| 429 | More than 5 reports from one IP address in a minute. Wait for `Retry-After` seconds. |
+| 429 | More than 10 reports from one IP address in a minute. Wait for `Retry-After` seconds. |
 | 503 | Discord is rate limiting the relay (wait for `Retry-After`), or the webhook secret for that kind of report is not set. |
 | 502 | Discord could not be reached or returned an error. |
 
