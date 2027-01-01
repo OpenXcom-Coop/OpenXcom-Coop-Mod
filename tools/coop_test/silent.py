@@ -264,6 +264,11 @@ class Autopilot:
             if d.get("backVisible") is True and str(d.get("backText")).strip().upper() == "OK" \
                     and gc._cmd({"cmd": "coop_dialog_back"}).get("ok"):
                 what = "message %s closed" % d.get("code")
+        elif top == "BaseDefenseState":
+            # dismiss_popup only takes the window away, and everybody would wait for this player's OK
+            if (gc._cmd({"cmd": "base_defense_view"}).get("buttons") or {}).get("OK") is True \
+                    and gc._cmd({"cmd": "click_widget", "match": "OK"}).get("ok"):
+                what = "OK to a base defence"
         else:
             r = gc._cmd({"cmd": "dismiss_popup"})
             if r.get("ok"):
