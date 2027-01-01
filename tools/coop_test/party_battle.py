@@ -7,7 +7,7 @@ each player."""
 import time
 
 import session
-from session import battle_state, event_state
+from session import battle_state
 
 MISSION, SEED_MAP = "STR_TERROR_MISSION", 1
 LANES = (((14, 24, 0), (17, 24, 0)), ((12, 26, 0), (15, 26, 0)),   # start, end: free floor, heading east
@@ -230,6 +230,13 @@ def win(p):
                                                     if u.get("faction") == ALIEN and not u.get("isOut")] or None, timeout=60)
     settled(p)
     p.assert_battles_equal("the last alien is down")
+
+
+def close_report(gc):
+    """Closes the window about a repaired copy. True when this player is on the map."""
+    if session.top_state(gc) == "CoopReportState":
+        gc.cmd({"cmd": "dismiss_popup"})
+    return session.top_state(gc) == "BattlescapeState"
 
 
 def page_open(gc):
