@@ -8,6 +8,7 @@
     "tools/coop_test/run_parallel.py, checked by tools/ci/lint_many_games.py."
   ],
   "run": [
+    "test_battle_save_many_players",
     "test_chat_many_players",
     "test_crew_many_players",
     "test_custom_battle_many_squads",
@@ -60,7 +61,6 @@
     "test_three_players_mission"
   ],
   "waiting": {
-    "test_battle_save_many_players": "waits for the places of the saved players in the host's table",
     "test_list_of_all_players": "not green yet",
     "test_party_host_leaves": "not green yet",
     "test_party_leave_battle": "not green yet",
