@@ -537,7 +537,7 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 	// dialog - see COOP_DLG_WAIT_PLAYERS. Wording comes from waitingTitle(), so
 	// it follows the peer instead of the push site; the shared host-wait block
 	// below does the rest. It closes by itself once everybody is here (think()).
-	if (state == COOP_DLG_WAIT_PLAYERS)
+	if (state == COOP_DLG_WAIT_PLAYERS || state == COOP_DLG_WAIT_BASES) // the end of an earlier wait is no answer about this one
 	{
 		wentOnByItself = false;
 	}
