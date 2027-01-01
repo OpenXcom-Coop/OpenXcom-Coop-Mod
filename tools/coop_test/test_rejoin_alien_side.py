@@ -326,6 +326,7 @@ def rejoin(x):
     h, c2, key = x["host"], x["client2"], x["key"]
     m = (h, c2)
     step(x, "client2 spawn and connect", lambda: (c2.spawn(), c2.connect()), m)
+    session.keep_waiting(h)
     step(x, "rejoin_skirmish", lambda: rejoin_skirmish(c2, key), m)
     step(x, "client2 back in the battle, held on dialog 68 over BattlescapeState", lambda: wait(
         "client2 held on 68", lambda: q(c2, {"cmd": "get_coop"}).get("inBattle") and BS in stack(c2)
@@ -336,8 +337,7 @@ def rejoin(x):
         if session.has_state(h, "Profile"):        # the join's popup sits over the dialog (as in test_rejoin_end_turn)
             q(h, {"cmd": "profile_ok"})
             return False
-        d = dlg(h)
-        return d.get("code") == DLG_WAIT and d.get("backVisible") is True and d.get("backText") == "RESUME"
+        return session.everybody_is_back(h)
     step(x, "the host's 62 offers RESUME", lambda: wait("RESUME offered", offered, REJOIN_S), m)
     mark(x, "t_ready")
     offers = [ln for ln in log_lines(h)[x["nlog"]:] if OFFER in ln]

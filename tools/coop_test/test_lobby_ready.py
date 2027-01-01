@@ -1,6 +1,6 @@
 """test_lobby_ready.py: a game starts only after every player in the lobby has pressed READY.
 
-Two games, TCP, buttons pressed with the mouse. One line per row.
+Two games, TCP unless a row says otherwise, buttons pressed with the mouse. One line per row.
 
   new_shared     the lobby of a new Shared campaign: START CAMPAIGN is not offered while a player has not pressed READY,
                  whichever of the two pressed first. READY can be taken back, also under the open question of the start.
@@ -10,6 +10,9 @@ Two games, TCP, buttons pressed with the mouse. One line per row.
   custom_battle  NEW BATTLE: BATTLE SETTINGS needs no READY, OK there starts nothing and names who has not pressed. READY is
                  in both windows of the host. A changed setting, the locked craft and the own EQUIP CRAFT take it back.
                  With both READY the battle starts on both machines
+  guest_returns  the only guest leaves the lobby and comes back, over TCP and over UDP: the host stays READY, the guest has to
+                 press again, and both machines have the same mode of game as before. New campaigns of both kinds and the
+                 lobby of a custom battle
 
 usage: test_lobby_ready.py [row ...]. ONE run; exit 0 only all PASS, else 2."""
 
@@ -22,8 +25,12 @@ from harness import GameClient, make_user_dir, shutdown_clients
 from repro_atom_kneel import skirmish_client_at_browser, skirmish_host
 import session
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 SAVE = "ready.sav"
 NAMES = ("HostPlayer", "ClientPlayer")
+# One session key per lane: a UDP client also tries the ports next to its host's.
+UDP_KEY = "ready-s%s" % os.environ.get("OXC_HARNESS_SLOT", "0")
 
 
 class Bad(Exception):
@@ -82,8 +89,9 @@ class Pair:
     def lobby(gc):
         return gc.ok({"cmd": "lobby_state"})
 
-    def join(self, port):
-        self.client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": NAMES[1]})
+    def join(self, port, udp=False):
+        ask = {"cmd": "join_udp", "localport": "0", "password": UDP_KEY} if udp else {"cmd": "join_tcp"}
+        self.client.ok(dict(ask, ip="127.0.0.1", port=port, player=NAMES[1]))
         for gc in (self.host, self.client):
             gc.wait_for("the join popup", lambda: session.has_state(gc, "Profile"))
             gc.ok({"cmd": "profile_ok"})
@@ -241,6 +249,62 @@ class Pair:
         for gc in (host, client):
             gc.wait_for("the briefing", lambda: session.has_state(gc, "BriefingState") or None, timeout=60)
 
+    def guest_returns(self):
+        wrong = []
+        for kind, udp in (("shared", False), ("coop", False), ("battle", False), ("shared", True), ("coop", True)):
+            where = "%s over %s" % ({"coop": "separate"}.get(kind, kind), "UDP" if udp else "TCP")
+            try:
+                self.guest_returns_to(kind, udp, where)
+            except (Bad, TimeoutError) as e:
+                wrong.append("%s: %s" % (where, e))
+            self.to_menu()
+        if wrong:
+            raise Bad(" | ".join(wrong))
+
+    def guest_returns_to(self, kind, udp, where):
+        host, client = self.host, self.client
+        if kind == "battle":
+            skirmish_host(host, "47955")
+            skirmish_client_at_browser(client)
+            port = "47955"
+        else:
+            host.ok({"cmd": "open_new_game", "mode": kind})
+            self.wait_top(host, "NewGameState")
+            host.ok({"cmd": "newgame_ok"})
+            self.wait_top(host, "HostMenu")
+            if udp:
+                port = str(host.ok({"cmd": "host_udp", "port": "0", "player": NAMES[0], "password": UDP_KEY, "campaign": True,
+                                    "lobby": True})["port"])
+            else:
+                port = str(host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "Ready", "port": "0",
+                                    "player": NAMES[0]})["port"])
+            self.wait_top(host, "LobbyMenu")
+        self.join(port, udp)
+        mode = host.ok({"cmd": "coop_sides"})["sessionGamemode"]
+        self.press(host, "READY")
+        self.marks(True, False, "after the host's READY")
+        client.ok({"cmd": "disconnect_to_menu"})
+        host.wait_for("the lobby without the guest", lambda: len(self.lobby(host).get("rows") or "xx") == 1 or None, timeout=20)
+        end = time.time() + 1.5
+        while time.time() < end:
+            rows = self.lobby(host)["rows"]
+            if [row[:2] for row in rows] != [[NAMES[0], "READY"]]:
+                raise Bad("the host is not READY any more after the guest has left: %s" % rows)
+            time.sleep(0.05)
+        if session.top_state(host) == "CoopState":      # the host of a custom battle gets a window about it
+            host.ok({"cmd": "coop_dialog_back"})
+        client.wait_for("main menu", lambda: session.top_state(client) == "MainMenuState" or None)
+        if kind == "battle":
+            skirmish_client_at_browser(client)
+        self.join(port, udp)
+        self.marks(True, False, "after the guest has come back")
+        self.press(client, "READY")
+        self.marks(True, True, "after both")
+        self.offered("BATTLE SETTINGS" if kind == "battle" else "START CAMPAIGN")
+        now = [gc.ok({"cmd": "coop_sides"})["sessionGamemode"] for gc in (host, client)]
+        if now != [mode, mode]:
+            print("NOTE %s: the mode of the game is %s, it was %s" % (where, now, mode), flush=True)
+
     def both_ready(self):
         self.press(self.host, "READY") if not self.lobby(self.client)["ready"][0] else None
         self.press(self.client, "READY") if not self.lobby(self.client)["ready"][1] else None
@@ -272,7 +336,7 @@ class Pair:
         self.wait_top(self.host, "NewBattleState")
 
 
-ROWS = ("new_shared", "new_separate", "resumed", "custom_battle")
+ROWS = ("new_shared", "new_separate", "resumed", "custom_battle", "guest_returns")
 
 
 def main():

@@ -1348,11 +1348,17 @@ std::string LobbyMenu::waitingText() const
 	}
 	if (!CoopLobby::notReady().empty())
 	{
+		// Who never opens EQUIP CRAFT has no soldiers in the battle, and the others can open it only after the host has.
+		const bool choosesBattle = host && connectionTCP::session.lobbyMode == 0 && !connectionTCP::session.customBattleResumePending;
+		if (choosesBattle && !_game->getCoopMod()->isCustomBattleCraftLocked()
+			&& !CoopSide::seatsOnSide(nullptr, CoopSide::Side::Xcom).empty())
+			return tr("STR_COOP_LOBBY_CHOOSE_AND_EQUIP", (unsigned)CoopPlayers::connected().size());
+		if (!host && canOpenEquipCraft() && !connectionTCP::session.customBattleSquadChosen)
+			return tr("STR_COOP_LOBBY_EQUIP_THEN_READY");
 		if (CoopLobby::settingsChanged())
 			return tr("STR_COOP_LOBBY_SETTINGS_CHANGED");
 		if (CoopLobby::ready(CoopPlayers::mySeat()))
 			return tr("STR_COOP_LOBBY_WAITING_FOR_READY").arg(CoopLobby::notReadyNames(_game));
-		const bool choosesBattle = host && connectionTCP::session.lobbyMode == 0 && !connectionTCP::session.customBattleResumePending;
 		return tr(choosesBattle ? "STR_COOP_LOBBY_CHOOSE_THEN_READY" : "STR_COOP_LOBBY_PRESS_READY",
 			(unsigned)CoopPlayers::connected().size());
 	}

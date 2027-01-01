@@ -36,7 +36,7 @@ import test_shared_list_marks as marks  # noqa: E402
 import test_shared_page3 as p3  # noqa: E402
 
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Odd_Price_Test")
-CORPSE, CORPSE_PRICE = "STR_SECTOID_CORPSE", 20001      # the mod's price
+CORPSE, CORPSE_PRICE = "STR_SECTOID_CORPSE", 20003      # the mod's price: 2, 3 or 4 players cannot share it evenly
 OTHERS = [t for t in p3.RECOVERED_TYPES if t != CORPSE]
 HOST, CLIENT = 0, 1
 SELL = "SellState"

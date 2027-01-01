@@ -72,6 +72,8 @@ import repro_atom_walk as raw  # noqa: E402
 import test_crash_reporter as tcr  # noqa: E402
 import test_desync_notice as tdn  # noqa: E402
 
+SILENT_SKIP = "counts players, votes or messages and expects the numbers of two players"
+
 KEY, TAG = "48848", "report_bundle_info"
 SEED_MAP = 1                                   # test_desync_notice's map (its poke / kneel are proven there)
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_JoinCheck_A2_Test")

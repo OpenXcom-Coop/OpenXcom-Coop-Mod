@@ -63,6 +63,8 @@ from session import event_state, assert_hash_clean
 import repro_atom_walk as raw
 import test_retry_cancel as rc   # qualifying_actor, stage_blocker, start_autoshot_blocker, wait_blocker_closed
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 # ----- constants -----
 LOBBY_PORT = "47240"                 # the lobby key
 CTRL_LABELS = (49240, 49241)         # GameClient labels (the control sockets are ephemeral)

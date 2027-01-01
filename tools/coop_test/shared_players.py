@@ -79,14 +79,9 @@ def close_boxes(p):
 
 
 def back_again(p, seat):
-    """One look at the way back of a player who joins again: closes the "has joined" windows and, in a game of two, presses
-    the host's RESUME. In a bigger game nobody presses anything: the window has to close by itself.
-    True when no waiting window is left on any machine."""
-    joining = [gc for gc in p.all if session.has_state(gc, "Profile")]
-    for gc in joining:
-        gc.cmd({"cmd": "profile_ok", "top": True})
-    if len(seats(p)) == 2 and p.host.ok({"cmd": "coop_dialog_info"}).get("backVisible"):
-        p.host.cmd({"cmd": "coop_dialog_back"})
+    """One look at the way back of a player who joins again. Nobody presses anything for it, every window closes by itself.
+    True when the player is there and no machine has such a window any more."""
+    joining = any(session.has_state(gc, "Profile") for gc in p.all)
     return p.has_seat(seat) and not joining and not any(boxes(gc) for gc in p.all)
 
 
@@ -212,6 +207,8 @@ def end_turn(p, timeout=90):
         for gc in p.all:
             if stack(gc)[-1:] == ["NextTurnState"]:
                 gc.cmd({"cmd": "close_nextturn"})
+            elif stack(gc)[-1:] == ["InfoboxOKState"]:      # somebody panics
+                gc.cmd({"cmd": "click_widget", "match": "ok"})
         now = [gc.ok({"cmd": "battle_state"}) for gc in p.all]
         return all((b["side"], b["turn"]) == (0, turn + 1) for b in now) and all(
             stack(gc)[-1:] == ["BattlescapeState"] for gc in p.all)

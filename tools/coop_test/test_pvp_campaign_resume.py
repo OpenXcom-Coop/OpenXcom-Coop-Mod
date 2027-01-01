@@ -25,6 +25,8 @@ import pvp_fixture
 import test_old_battle_resume as OB  # upgrade_save: the save upgrade the load's dialog starts
 import test_old_pvp_gm3_refused as GM3_REFUSED  # the gm3 leg's refusal check (its old_gm3 row)
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 SHOWN_FUNDS = 1000  # the funds the alien player is shown
 WORLD_S = 15.0      # the resumed alien client's world equals the host's within this bound
 

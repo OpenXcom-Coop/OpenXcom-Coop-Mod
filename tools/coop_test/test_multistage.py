@@ -409,6 +409,7 @@ def row_rejoin_in_stage_two(host, client, ctx):
     step("1 drop_client_mid_battle", lambda: drop_client_mid_battle(host, client), m)
     client2 = ctx["client2"] = GameClient("rejoin", None, make_user_dir("multistage_rejoin"))
     step("3 client2 spawn and connect", lambda: (client2.spawn(), client2.connect()), m)
+    session.keep_waiting(host)
     step("4 rejoin_skirmish", lambda: rejoin_skirmish(client2, PORT), m)
 
     def held():
@@ -421,11 +422,11 @@ def row_rejoin_in_stage_two(host, client, ctx):
     def offered():
         if session.has_state(host, "Profile"):
             return host.cmd({"cmd": "profile_ok"}) and None
-        return dialog(host).get("backVisible") or None
+        return session.everybody_is_back(host) or None
 
     def resume():
         assert dialog(host).get("code") == COOP_DLG_WAIT_PLAYERS, f"host dialog {dialog(host)}"
-        host.ok({"cmd": "coop_dialog_back"})
+        session.press_back_when_shown(host, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
         for gc in (host, client2):
             gc.wait_for(f"{gc.name} top BattlescapeState", lambda gc=gc: (stack(gc)[-1] == "BattlescapeState") or None,
                         timeout=120, interval=0.5)

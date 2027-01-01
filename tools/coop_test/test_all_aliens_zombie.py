@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "sets up the sides of two players"
+
 MISSION, RACE, SEED = "STR_TERROR_MISSION", "STR_SNAKEMAN", 1
 PLAYER, HOSTILE = 0, 1
 FLOOR, SPOT = (14, 24, 0), (14, 23, 0)          # open street

@@ -1,13 +1,16 @@
 // Checks libs/libjuice on this machine: two agents connect to each other and
 // pass packets of the size the game sends. Then three agents of a host share
 // one UDP port, each with its own joiner: all pass packets, one joiner leaves
-// and one vanishes while the others go on, and one comes back. Nothing leaves
-// the machine.
+// and one vanishes while the others go on, and one comes back. Last, an agent
+// whose own questions ("are you still there?") get no answer for longer than
+// 30 seconds has to go on sending: on a full line they are lost by chance, and
+// the game decides itself when a player is gone. Nothing leaves the machine.
 //
 //   ice_check             uses 127.0.0.1, so it needs no network
 //   ice_check --network   uses the machine's own network addresses
 //
-// Prints a PASS or FAIL line for each of the two. Exit status 0 when both pass.
+// Takes about 35 seconds. Prints a PASS or FAIL line for each of the three. Exit
+// status 0 when all pass.
 
 #include "juice/juice.h"
 
@@ -15,11 +18,18 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <winsock2.h>
 #include <windows.h>
 #define sleep_ms(ms) Sleep(ms)
 #else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #define sleep_ms(ms) usleep((ms) * 1000)
+#define SOCKET int
+#define INVALID_SOCKET (-1)
+#define closesocket close
 #endif
 
 #define PACKET_SIZE 1200
@@ -27,6 +37,7 @@
 #define STEP_MS 10
 #define LIMIT_MS 15000
 #define SHARED 3
+#define UNANSWERED_MS 33000
 #ifndef SHARED_MODE
 #define SHARED_MODE JUICE_CONCURRENCY_MODE_MUX
 #endif
@@ -261,6 +272,73 @@ static int check_shared(const char *address) {
 	return problem != NULL;
 }
 
+// Takes what has arrived. Returns how many packets of the agent's own sender
+// were in it.
+static int take_packets(SOCKET listener, char expected) {
+	char data[2048];
+	int packets = 0;
+	for (;;) {
+		struct timeval no_wait = {0, 0};
+		fd_set waiting;
+		FD_ZERO(&waiting);
+		FD_SET(listener, &waiting);
+		if (select((int)listener + 1, &waiting, NULL, NULL, &no_wait) <= 0)
+			return packets;
+		if (recv(listener, data, sizeof(data), 0) == PACKET_SIZE && data[0] == expected)
+			++packets;
+	}
+}
+
+// The other side of `a` is replaced by a plain socket on the same port. It takes
+// the packets and answers nothing.
+static const char *run_unanswered(peer_t *a, peer_t *b, const char *address, int *packets) {
+	char description[JUICE_MAX_SDP_STRING_LEN] = "";
+	const char *problem = run(a, b);
+	if (problem)
+		return problem;
+	juice_get_local_description(b->agent, description, sizeof(description));
+	struct sockaddr_in to;
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_port = htons((uint16_t)port_of(description));
+	to.sin_addr.s_addr = htonl(address ? INADDR_LOOPBACK : INADDR_ANY);
+	destroy(b);
+	const SOCKET listener = socket(AF_INET, SOCK_DGRAM, 0);
+	if (listener == INVALID_SOCKET)
+		return "no socket";
+	for (int waited = 0; bind(listener, (struct sockaddr *)&to, sizeof(to)); waited += STEP_MS) {
+		if (waited > 2000) {
+			problem = "the port of the other side could not be taken over";
+			break;
+		}
+		sleep_ms(STEP_MS);
+	}
+	for (int waited = 0; !problem && waited < UNANSWERED_MS; waited += 100) {
+		send_packet(a, b);
+		sleep_ms(100);
+		const int arrived = take_packets(listener, b->expected);
+		if (waited >= UNANSWERED_MS - 1000)
+			*packets += arrived;
+	}
+	closesocket(listener);
+	if (!problem && *packets == 0)
+		problem = "the agent sends nothing any more";
+	return problem;
+}
+
+static int check_unanswered(const char *address) {
+	peer_t a, b;
+	int packets = 0;
+	const int created = create(&a, 'b', address);
+	const char *problem = create(&b, 'a', address) && created ? run_unanswered(&a, &b, address, &packets)
+	                                                          : "an agent could not be created";
+	printf("%s %d s without an answer%s%s (packets in the last second %d)\n", problem ? "FAIL" : "PASS",
+	       UNANSWERED_MS / 1000, problem ? ": " : "", problem ? problem : "", packets);
+	destroy(&a);
+	destroy(&b);
+	return problem != NULL;
+}
+
 int main(int argc, char **argv) {
 	const char *address = "127.0.0.1";
 	int verbose = 0;
@@ -289,5 +367,6 @@ int main(int argc, char **argv) {
 	       problem ? ": " : "", problem ? problem : "", a.received, b.received, local, remote);
 	destroy(&a);
 	destroy(&b);
-	return check_shared(address) || problem != NULL;
+	const int shared = check_shared(address);
+	return check_unanswered(address) || shared || problem != NULL;
 }

@@ -233,7 +233,9 @@ std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
 std::map<int, std::string> g_repairQ; // host:     who asked for a fresh world (seat -> that player's desync id, "" = none)
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
-std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
+/// An arc script's Ufopaedia article, and the players who get it (none named: everybody).
+struct ArcArticle { std::string article; std::vector<std::string> players; };
+std::vector<ArcArticle> g_heldArticles; // host: arc articles that wait until the other players hold this world
 State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last shown (compared with the screens, never used)
 std::string g_endingAfterNotice;     // replica: the ending cutscene that waits for that notice to close
 
@@ -298,6 +300,7 @@ std::map<int, std::pair<int, int>> g_ufoCountsHeld; // replica: soldier id -> UF
 // Wall-clock ms at which the CURRENT mismatch streak started, -1 = in agreement.
 // See the debounce in verifyWorldChecksum.
 int64_t g_mismatchSinceMs = -1;
+int64_t g_mismatchHeardMs = -1; // when the last mismatching heartbeat of the streak came
 
 // The streak belongs to one world of one session. Without this, a session that ends (or a world that is replaced)
 // before the next heartbeat leaves its start time behind, and a later first mismatch counts as an old one at once.
@@ -5024,7 +5027,8 @@ void researchFxApply(Game* game, Json::Value& payload, Base* /*base*/, int /*sea
 }
 
 // research_grant (hostResearchGrant): { source, research {added / removed [{name, popped}], status
-// {name: value}, diary [yaml], projects [{base, names}]}, score?, ids {name: value}, articles [id] } - adopted absolutely (geoEventApply step 1's twin), then the host's arc articles open in order. Replica only; no RNG, no mission interruption.
+// {name: value}, diary [yaml], projects [{base, names}]}, score?, ids {name: value}, articles [id], players? [name: the
+// articles are theirs alone] } - adopted absolutely (geoEventApply step 1's twin), then the host's arc articles open in order. Replica only; no RNG, no mission interruption.
 void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return;
@@ -5082,6 +5086,13 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 	// coop: on a PvP campaign on one world the articles are the X-COM player's: its machine opens each one, and the alien
 	// player's machine opens none
 	const bool pvpArticles = CoopSide::pvpOneWorld(save);
+	const Json::Value& players = payload["players"];
+	if (!players.empty() && std::none_of(players.begin(), players.end(), [](const Json::Value& name)
+			{ return name.asString() == connectionTCP::seatName(connectionTCP::localSeat()); }))
+		return;
+	// An article opens only for a topic that is known. This command runs for the host's player, and with private research
+	// that player's topics are not those of this machine's player.
+	const SeparateResearchScope reader(save, connectionTCP::seatName(connectionTCP::localSeat()));
 	for (const auto& a : payload["articles"])
 	{
 		if (!pvpArticles)
@@ -5119,6 +5130,7 @@ void arcResearchApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			ResearchDiaryEntry* e = save->getResearchDiary()[i];
 			e->year = date[0u].asUInt(); e->month = date[1u].asUInt(); e->day = date[2u].asUInt();
 		}
+	const SeparateResearchScope reader(save, connectionTCP::seatName(connectionTCP::localSeat())); // as in researchGrantApply
 	if (showArticles)
 		for (const auto& article : articles) Ufopaedia::openArticle(game, article);
 	Log(LOG_INFO) << "[SHARED] arc_research: " << articles.size() << " topic(s) at base " << baseIndex(game, base);
@@ -7039,7 +7051,7 @@ void resetSessionQueues()
 	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
 	CoopBattleSale::clear();
-	g_xcomArticles.clear(); // no article waits into the next session
+	g_heldArticles.clear(); // no article waits into the next session
 	g_lostCrafts.clear(); // a craft lost in this session must not leave a later game
 	g_goneAlienBases.clear(); // nor an alien base
 	dropMonthScores();
@@ -7695,6 +7707,7 @@ std::string lastFailReason()
 
 // read-only, TestServer shared_stats.applyQueued.
 int applyQueueDepth() { std::lock_guard<std::mutex> lk(g_mx); return (int)g_applyQ.size(); }
+int heldArticleCount() { return (int)g_heldArticles.size(); }
 bool applyHoldOn() { return g_applyHold; } // read-only, TestServer shared_stats.applyHold
 
 void resetStats()
@@ -9255,7 +9268,7 @@ void hostGeoEvent(Game* game, const RuleEvent& rule, const Json::Value& mark, St
 }
 
 namespace { // ---- research_grant - the host side ---------------------------------------------
-std::vector<std::string> g_grantArticles; // host: the arc articles vanilla opened since the last research_grant
+std::vector<ArcArticle> g_grantArticles; // host: the arc articles vanilla opened since the last research_grant
 
 /// The host of a PvP campaign on one world where the host plays the aliens: it runs X-COM's arc scripts, and their
 /// articles are the X-COM player's.
@@ -9273,39 +9286,38 @@ bool xcomClientHoldsWorld(Game* game)
 	return connectionTCP::session.resumeAck && game->getSavedGame()->getMonthsPassed() > 0;
 }
 
-/// That host: takes the articles that wait for the X-COM player, to send them now.
-Json::Value takeXcomArticles()
+/// A host in the campaign's first month whose arc scripts give the other players articles: they run before these players
+/// hold the world. Not with one research list in a cooperative Separate campaign: there every player has played the
+/// first day in a world of its own and seen the articles.
+bool firstMonthHost(Game* game)
 {
-	Json::Value articles(Json::arrayValue);
-	for (const auto& a : g_xcomArticles) articles.append(a);
-	g_xcomArticles.clear();
-	if (!articles.empty())
-		Log(LOG_INFO) << "[SHARED] research_grant: " << articles.size() << " arc article(s) sent to the X-COM player";
-	return articles;
+	return sharedHost(game) && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() == 0
+		&& (sharedCampaignHost(game) || game->getSavedGame()->usesSeparatePrivateResearch()
+			|| CoopSide::pvpOneWorld(game->getSavedGame()));
 }
+
 }
-void noteGrantArticle(Game* game, const RuleResearch* research)
+void noteGrantArticle(Game* game, const RuleResearch* research, const std::vector<std::string>& players)
 {
-	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game))) return;
-	g_grantArticles.push_back(!research->getLookup() ? research->getName() : research->getLookup()->getName());
+	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game) || firstMonthHost(game))) return;
+	g_grantArticles.push_back({ !research->getLookup() ? research->getName() : research->getLookup()->getName(), players });
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
 {
 	Json::Value articles(Json::arrayValue);
-	if (alienHostRelaysArticles(game))
+	if (alienHostRelaysArticles(game) || firstMonthHost(game))
 	{
-		// The host that plays the aliens: the noted articles are the X-COM player's. They go with the research below, or
+		// The host that plays the aliens: the noted articles are the X-COM player's. They follow the research below, or
 		// wait until that player holds this world. The research never waits: a world streamed later carries it.
-		g_xcomArticles.insert(g_xcomArticles.end(), g_grantArticles.begin(), g_grantArticles.end());
-		if (!mark.isNull() && xcomClientHoldsWorld(game))
-			articles = takeXcomArticles();
-		else if (!g_xcomArticles.empty())
-			Log(LOG_INFO) << "[SHARED] research_grant: " << g_xcomArticles.size()
-				<< " arc article(s) wait for the X-COM player's world (month " << game->getSavedGame()->getMonthsPassed()
+		// The articles of the first day wait under every host, because nobody else holds the world yet.
+		g_heldArticles.insert(g_heldArticles.end(), g_grantArticles.begin(), g_grantArticles.end());
+		if (!g_heldArticles.empty() && !xcomClientHoldsWorld(game))
+			Log(LOG_INFO) << "[SHARED] research_grant: " << g_heldArticles.size()
+				<< " arc article(s) wait for the other players' world (month " << game->getSavedGame()->getMonthsPassed()
 				<< ", world acknowledged " << connectionTCP::session.resumeAck << ")";
 	}
 	else
-		for (const auto& a : g_grantArticles) articles.append(a);
+		for (const auto& a : g_grantArticles) articles.append(a.article);
 	g_grantArticles.clear();
 	if (mark.isNull() || !oneResearchListHost(game)) return;
 	SavedGame* save = game->getSavedGame();
@@ -9343,24 +9355,37 @@ void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, 
 	research["status"] = geoChanged(mark["status"], now["status"]);
 	const Json::Value ids = geoChanged(mark["ids"], now["ids"]);
 	const bool scoreChanged = withScore && mark["score"] != now["score"];
-	if (added.empty() && removed.empty() && diary.empty() && projects.empty() && research["status"].empty() && ids.empty()
-		&& !scoreChanged && articles.empty())
-		return; // nothing granted (no arc fired; a deployment without despawn research or counters)
-	p["source"] = source;
-	p["research"] = research;
-	if (scoreChanged) p["score"] = now["score"];
-	p["ids"] = ids;
-	p["articles"] = articles;
-	submitLocalCmd(game, "research_grant", sharedCampaignHost(game) ? 0 : -1, p); // PvP: no base, the first one can be the X-COM client's
+	// nothing granted: no arc fired; a deployment without despawn research or counters
+	if (!added.empty() || !removed.empty() || !diary.empty() || !projects.empty() || !research["status"].empty() || !ids.empty()
+		|| scoreChanged || !articles.empty())
+	{
+		p["source"] = source;
+		p["research"] = research;
+		if (scoreChanged) p["score"] = now["score"];
+		p["ids"] = ids;
+		p["articles"] = articles;
+		submitLocalCmd(game, "research_grant", sharedCampaignHost(game) ? 0 : -1, p); // PvP: no base, the first one can be the X-COM client's
+	}
+	if (xcomClientHoldsWorld(game)) sendHeldArticles(game);
 }
 
-void sendHeldXcomArticles(Game* game)
+void sendHeldArticles(Game* game)
 {
-	if (!alienHostRelaysArticles(game) || g_xcomArticles.empty()) return;
-	Json::Value p(Json::objectValue); // articles only: that player's machine has just loaded this world with the research
-	p["source"] = "arc";
-	p["articles"] = takeXcomArticles();
-	submitLocalCmd(game, "research_grant", -1, p);
+	if (g_heldArticles.empty() || !connectionTCP::session.resumeAck || !(alienHostRelaysArticles(game) || sharedHost(game))) return;
+	std::vector<ArcArticle> held;
+	held.swap(g_heldArticles);
+	Log(LOG_INFO) << "[SHARED] research_grant: " << held.size() << " arc article(s) sent to the players who waited for this world";
+	for (size_t i = 0; i < held.size();)
+	{
+		Json::Value p(Json::objectValue); // articles only: these machines have just loaded this world with the research
+		p["source"] = "arc";
+		p["articles"] = Json::Value(Json::arrayValue);
+		p["players"] = Json::Value(Json::arrayValue);
+		for (const std::string& player : held[i].players) p["players"].append(player);
+		const std::vector<std::string> players = held[i].players;
+		for (; i < held.size() && held[i].players == players; ++i) p["articles"].append(held[i].article);
+		submitLocalCmd(game, "research_grant", sharedCampaignHost(game) ? 0 : -1, p);
+	}
 }
 
 // ---- prod_fx - the host side --------------------------------------------------------------
@@ -9814,6 +9839,7 @@ void flushLostCrafts(Game* game, GeoscapeState* gs)
 // ---- Detect + repair: world checksum ---------------------------------
 const int RESYNC_COOLDOWN_MINUTES = 60; // one game hour between auto-resyncs
 const int RESYNC_DEBOUNCE_MS = 3000;    // a mismatch must survive this to count
+const int HEARTBEAT_GAP_MS = 500;       // a longer silence between two heartbeats counts as this much of it
 // A resync request whose stream shows no progress (no mark, no chunk) for this
 // long was dropped by the host or died with the stream; the replica asks again.
 // A result hold whose world is not adopted in this long is released (see
@@ -10331,6 +10357,10 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	// ten heartbeats per second a real desync still shows in a few seconds.
 	const int64_t nowMs = steadyMs();
 	if (g_mismatchSinceMs < 0) g_mismatchSinceMs = nowMs;
+	// On a line that stalls, the result which ends the mismatch waits behind the same lost packets as the next heartbeat.
+	// The silence says nothing about the two worlds, so most of it does not count.
+	else if (nowMs - g_mismatchHeardMs > HEARTBEAT_GAP_MS) g_mismatchSinceMs += nowMs - g_mismatchHeardMs - HEARTBEAT_GAP_MS;
+	g_mismatchHeardMs = nowMs;
 	if (nowMs - g_mismatchSinceMs < RESYNC_DEBOUNCE_MS) return;
 
 	if (!g_mismatchLogged)

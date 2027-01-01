@@ -15,10 +15,10 @@ a live pause: REFUSED +1, resumeAck never true, the host waits on dialog 62 and 
   host_leaves_clean GUARD CRASH 0 and client zero-disk.
   Boot campaign_rejoin_popup (key "48599", as campaign_rejoin_shared): row popup_during_download, SHARED, the client
   leaves as in client_leaves and a fresh client2 rejoins while the host holds its world stream (hold_world_stream)
-  for HOLD_S. Cells: popup_during_download-1 GUARD PAUSE; -2 GUARD the stream held and client2's join popup the top
-  state over the world download dialog 72; -3 FIX client2's OK on that popup asks for no second world (the top
-  dialog is still 72 right after the press and after HOLD_S, no load-wait 52 stacked over it, no "load progress
-  retry" in client2's log); -4 GUARD after the release SHARED_STREAM +1, a client2 poll on 68, the host's resumeAck
+  for HOLD_S. Cells: popup_during_download-1 GUARD PAUSE; -2 GUARD the stream held and the world download dialog 72 the
+  top state: client2's join popup, which somebody would have to close, does not stay over it; -3 FIX client2 asks for no
+  second world (the top dialog is still 72 after HOLD_S, no load-wait 52 stacked over it, no "load progress retry" in
+  client2's log); -4 GUARD after the release SHARED_STREAM +1, a client2 poll on 68, the host's resumeAck
   true and peerAbsent false within W_ACK; -5 GUARD CRASH 0 and client2 zero-disk.
 Definitions: POLL 0.25 s; HOLD_S 3 s; W_ACK = WATCH_CAP_S; PAUSE(host) within 30 s of the leave: phase Active, peerAbsent true,
 battleId B0, inBattle true, dialog 62 backVisible false, stack [..., BattlescapeState, CoopState]; SPLIT = sorted (unit
@@ -33,8 +33,6 @@ A WAIT that times out ends the row (later cells "not reached"), except REJOIN's 
 are evaluated with the values at the timeout. EVIDENCE before each verdict; a failed row prints ONE CAPTURE line; every
 row runs after a failure; ONE run; exit 0 iff every cell passes, else 2.
 Without the offer, client_leaves FAILs on -3, -4 and -5 .. -8 "not reached" (-1, -2, -9 PASS); host_leaves PASSes.
-Without the join popup's check for the world download dialog 72, popup_during_download FAILs on -3 (the OK stacks a
-load-wait 52 and client2 asks for the world again).
 """
 import json
 import os
@@ -215,6 +213,7 @@ def rejoin(x, key, ev):
     x.client2 = c2 = GameClient("client2", 3, make_user_dir(x.tag + "_client2"))
     c2.spawn(); c2.connect()
     t0, ev["c2 on 68 s"] = time.time(), None
+    session.keep_waiting(h)
     ev["join_tcp"] = q(c2, {"cmd": "join_tcp", "ip": "127.0.0.1", "port": key, "player": "ClientPlayer"})
 
     def acked():
@@ -240,7 +239,7 @@ def resume(x, ev):
         if top(h) == PROFILE:
             ev.setdefault("profile_ok", []).append([h.name, "resume", q(h, {"cmd": "profile_ok", "top": True}).get("ok")])
         d = dlg(h)
-        if top(h) == CS and d.get("code") == 62 and d.get("backVisible") is True:
+        if session.everybody_is_back(h):
             ev["RESUME dialog"] = d
             return True
     try:
@@ -292,10 +291,10 @@ def rejoin_tail(r, x, rid, key, actor, cell2):
            len(offer) == 1 and ("battleId=%s," % x.b0) in offer[0] and n["REFUSED"] == 0,
            {"OFFER": offer, "REFUSED": since(h, n_h, REFUSED), "GUARD": since(h, n_h, GUARD), "needles": n})
     resumed = acked and resume(x, ev)
-    title = (ev.get("RESUME dialog") or {}).get("title")
-    r.cell(rid + "-4", "FIX", "RESUME offered: host resumeAck true and peerAbsent false within W_ACK %.0f s, dialog 62 backVisible true titled "
-           "\"All players connected\", RESUME pressed (a refused offer leaves resumeAck false at W_ACK)" % W_ACK,
-           resumed and title == "All players connected", ev)
+    button = (ev.get("RESUME dialog") or {}).get("backVisible")
+    r.cell(rid + "-4", "FIX", "the game goes on: host resumeAck true and peerAbsent false within W_ACK %.0f s, dialog 62 without "
+           "a button, it ends by itself (a refused offer leaves resumeAck false at W_ACK)" % W_ACK,
+           resumed and button is False, ev)
     if not resumed:
         raise Stop("REJOIN: no RESUME (resumeAck wait: %s)" % ev.get("ack wait", "passed"))
     wait("both tops BattlescapeState", lambda: top(h) == BS and top(c2) == BS, 60.0)
@@ -409,27 +408,26 @@ def row_popup_during_download(x, results, walls):
         held = True
         x.client2 = c2 = GameClient("client2", 3, make_user_dir(x.tag + "_client2"))
         c2.spawn(); c2.connect()
+        session.keep_waiting(h)
         ev["join_tcp"] = q(c2, {"cmd": "join_tcp", "ip": "127.0.0.1", "port": KEY_POPUP, "player": "ClientPlayer"})
         try:
-            ev["popup s"] = wait("client2's join popup on top", lambda: top(c2) == PROFILE, 60.0, 0.02)
+            ev["download s"] = wait("client2's world download", lambda: dlg(c2).get("code") == 72 and top(c2) == CS, 60.0, 0.02)
         except Stop as e:
             ev["wait"] = str(e)
         ev.update(stack=stack(c2), dialog=dlg(c2))
-        on_popup = ev["stack"][-2:] == [CS, PROFILE] and ev["dialog"].get("code") == 72
-        r.cell("popup_during_download-2", "GUARD", "the host holds its world stream (hold_world_stream armed) and client2's join "
-               "popup is the top state over the world download dialog 72", ev["hold"].get("armed") is True and on_popup, ev)
-        if not on_popup:
-            raise Stop("client2's join popup not on top of dialog 72")
-        n_c2, pr = len(log(c2)), {"press": q(c2, {"cmd": "profile_ok", "top": True})}
-        pr["closed s"] = wait("client2's join popup closed", lambda: PROFILE not in stack(c2), 10.0, 0.02)
-        pr["after"] = {"stack": stack(c2), "dialog": dlg(c2)}
+        loads = ev["stack"][-1:] == [CS] and PROFILE not in ev["stack"] and ev["dialog"].get("code") == 72
+        r.cell("popup_during_download-2", "GUARD", "the host holds its world stream (hold_world_stream armed) and client2's world "
+               "download dialog 72 is the top state, no join popup to close", ev["hold"].get("armed") is True and loads, ev)
+        if not loads:
+            raise Stop("client2's dialog 72 not on top")
+        n_c2, pr = len(log(c2)), {}
         time.sleep(HOLD_S)
         pr["retries"] = since(c2, n_c2, RETRY)
         pr["end of hold"] = {"stack": stack(c2), "dialog": dlg(c2), "SHARED_STREAM": since(h, r.n_h, SHARED_STREAM)}
-        r.cell("popup_during_download-3", "FIX", "client2's OK on its join popup asks for no second world: the top dialog is still 72 "
-               "(no load-wait 52 stacked over it) after the press and after HOLD_S %.0f s, and client2 logs no load progress retry"
-               % HOLD_S, pr["press"].get("ok") is True and pr["after"]["dialog"].get("code") == 72
-               and pr["end of hold"]["dialog"].get("code") == 72 and not pr["retries"], pr)
+        r.cell("popup_during_download-3", "FIX", "client2 asks for no second world: the top dialog is still 72 "
+               "(no load-wait 52 stacked over it) after HOLD_S %.0f s, and client2 logs no load progress retry"
+               % HOLD_S, pr["end of hold"]["stack"][-1:] == [CS] and pr["end of hold"]["dialog"].get("code") == 72
+               and not pr["retries"], pr)
         # the world download shows the share received: every map_result_data chunk carries the stream's size
         pct_title = pr["end of hold"]["dialog"].get("title") or ""
         r.cell("popup_during_download-percent", "FIX", "at the end of the hold dialog 72's title reads 'Downloading map N%' + "
