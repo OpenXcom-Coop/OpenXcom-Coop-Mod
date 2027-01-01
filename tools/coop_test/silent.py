@@ -67,10 +67,14 @@ SEAT_FIELDS = frozenset((
     "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coop_side", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
-SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers"))
+SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers",
+                        "voters"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
-LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "table", "votes"))
+LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "sides", "table", "votes"))
+PLAYERS = ("HostPlayer", "ClientPlayer") + tuple(NAMES)
+SEATS_AS_KEYS = frozenset(("answers", "partners", "seats"))      # {seat: something}
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
+SWAPPED = False             # as long as no silent player has come in the test's client has the seat that the test thinks
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
 PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected", "shownSeats"))
@@ -95,11 +99,16 @@ def renamed(value, field=None):
         if field in SEATS_BY_ROW:
             return {k: {str(renamed(int(s), "seat")): n for s, n in v.items()} if isinstance(v, dict) else renamed(v, "seat")
                     for k, v in value.items()}
+        if set(value) == {"id", "name"} and str(value["name"]).strip() in PLAYERS:      # somebody who can get a soldier
+            return {"id": SWAP.get(value["id"], value["id"]), "name": value["name"]}
+        if field in SEATS_AS_KEYS and all(str(k).isdigit() for k in value):
+            return {str(SWAP.get(int(k), int(k))): renamed(v) for k, v in value.items()}
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
         # "ready" is a list of seats in some answers and has one truth value for each seat in others, as "counted" has
-        if len(value) == 4 and (field in LISTS_BY_SEAT or field in ("counted", "ready") and all(isinstance(v, bool) for v in value)):
-            return [value[SWAP.get(seat, seat)] for seat in range(4)]
+        if len(value) > CLIENT_SEAT and (field in LISTS_BY_SEAT
+                                         or field in ("counted", "ready") and all(isinstance(v, bool) for v in value)):
+            return [value[SWAP.get(seat, seat)] for seat in range(len(value))]
         return [renamed(v, "seat" if field in SEAT_LISTS else None) for v in value]
     if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
         return SWAP.get(value, value)
@@ -134,7 +143,7 @@ def read_by_the_test(answer):
     bases = answer.get("bases") if isinstance(answer, dict) else None
     if isinstance(bases, list) and len(bases) > 2 and all(isinstance(b, dict) and "name" in b for b in bases):
         BASES_LEFT_OUT = [i for i, b in enumerate(bases) if str(b["name"]).strip() in BASES]
-    return without_silent(renamed(answer) if CLIENT_SEAT != 1 else answer)
+    return without_silent(renamed(answer) if SWAPPED else answer)
 
 
 def _real_places(value):
@@ -157,7 +166,7 @@ def renamed_command(obj, to_host=False):
         obj = _real_places(obj)
     if to_host and obj.get("cmd") in HOST_FAULTS:
         obj = dict({"seat": 1}, **obj)
-    if CLIENT_SEAT == 1:
+    if not SWAPPED:
         return obj
     if obj.get("cmd") in DEFAULT_SEAT_1:
         obj = dict({"seat": 1}, **obj)
@@ -511,6 +520,7 @@ class SilentPlayers:
             self.pilot.run()
 
     def _come_in(self):
+        global SWAPPED
         client, join = self.waiting
         self.waiting = None
         self.client, self.client_name = client, str(join.get("player") or "ClientPlayer").strip()
@@ -528,6 +538,7 @@ class SilentPlayers:
             for i, gc in enumerate(self.pilot.games):
                 self._join(i, gc, join, [self.host] + ([client] if WAY == 1 else []))
             self.joined += 1
+            SWAPPED = CLIENT_SEAT != 1
             print("[silent] way %d: %s in the lobby" % (WAY, " and ".join(NAMES) or "nobody"), flush=True)
 
     def _join(self, i, gc, join, others):
