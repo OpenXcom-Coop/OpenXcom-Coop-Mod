@@ -410,8 +410,6 @@ static void beginUdpSession(bool isHost)
 	onConnect = 1;
 
 	connectionTCP::session.sessionLocked = false;
-	connectionTCP::isPlayerReady = false;
-	connectionTCP::isPlayersReady = false;
 	connectionTCP::LobbyFileStatus = -1;
 	connectionTCP::lobby_timer = -1;
 
@@ -680,7 +678,6 @@ void lockUdpSessionWhenBothReady()
 
 	// Match existing TCP lobby state, so old UI/game logic sees the same state.
 	connectionTCP::session.sessionLocked = true;
-	connectionTCP::isPlayersReady = true;
 }
 
 void stopUdpPeer()

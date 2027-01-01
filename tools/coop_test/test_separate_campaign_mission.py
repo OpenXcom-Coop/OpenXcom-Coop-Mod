@@ -87,7 +87,7 @@ def main():
             "host craft space freed for two physical tanks",
             lambda: (lambda r: r if next(
                 c for c in r["crafts"] if c["id"] == host_craft["id"]
-            )["soldiers"] == 6 else None)(
+            )["soldiers"] == min(6, len(host_roster)) else None)(
                 host.ok({"cmd": "base_report", "base": "HostBase"})),
             timeout=30, interval=0.3)
         for base_name in ("HostBase", "ClientBase"):
@@ -188,11 +188,12 @@ def main():
                 f"host base={host.ok({'cmd': 'base_report', 'base': 'HostBase'})}; "
                 f"client base={client.ok({'cmd': 'base_report', 'base': 'HostBase'})}"
             ) from exc
-        # A 2x2 tank consumes four of the client's seven allocated places.
-        # Reduce its initially over-quota eight-person roster to three first.
+        # A 2x2 tank consumes four of the client's allocated places, seven with
+        # two players. Reduce its initially over-quota roster to the others first.
+        stay = fixture.places("ClientPlayer", owner="ClientPlayer") - 4
         client_roster = [s for s in fixture.soldiers_at(client, "ClientBase")
                          if s.get("craftId") == craft["id"]]
-        for soldier in client_roster[3:]:
+        for soldier in client_roster[stay:]:
             client.ok({"cmd": "craft_assign", "base": "ClientBase",
                        "craft_id": craft["id"], "soldier_id": soldier["id"],
                        "on": False})
@@ -200,7 +201,7 @@ def main():
             "client mission craft has room in its player quota",
             lambda: (lambda r: r if next(
                 c for c in r["crafts"] if c["id"] == craft["id"]
-            )["soldiers"] == 3 else None)(
+            )["soldiers"] == stay else None)(
                 host.ok({"cmd": "base_report", "base": "ClientBase"})),
             timeout=30, interval=0.3)
         mission_tank = client.ok({"cmd": "craft_equip", "base": "ClientBase",

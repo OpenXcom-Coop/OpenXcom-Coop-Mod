@@ -738,7 +738,7 @@ class GameClient:
         SILENT.before(self, obj)
         answer = self._cmd(silent.renamed_command(obj))
         SILENT.after(self, obj)
-        return silent.read_by_the_test(answer)
+        return SILENT.answer(self, obj, answer)
 
     def _cmd(self, obj):
         # Ephemeral coop ports (see the module header). A coop HOST command is

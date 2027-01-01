@@ -31,6 +31,8 @@ from test_tcp_host_safety import DLG_CONNECTING, Stranger, both_in, coop, lobby_
 import join_checks as jc
 import session
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 TAG = "join_cancel"
 DLG_CANNOT_CONNECT = 16
 REFUSAL_S = 4.0          # Windows tries a closed port again for about two seconds before it says so

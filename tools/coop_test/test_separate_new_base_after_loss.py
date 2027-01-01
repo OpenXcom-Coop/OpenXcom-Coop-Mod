@@ -38,6 +38,7 @@ import battle_end_helpers as battle_end
 import geo
 import separate_campaign_fixture as fixture
 import session
+import silent
 import test_separate_campaign_base_loss as loss
 from harness import GameClient, LAND_LAT, LAND_LON, make_user_dir
 from test_separate_campaign_base_loss import base_names, drain, ending, states, top, wait_until
@@ -216,9 +217,11 @@ class Test:
         self.shot(gc, f"{gc.name}_{step}_no_base")
         there = "newBase" in look["buttons"]
         seat, partner = SEATS[gc.name], SEATS[self.other(gc).name]
+        if look["base"] in silent.BASES:    # a silent player's base is a partner's too
+            partner_bases, partner = {look["base"]}, silent.NAMES[silent.BASES.index(look["base"])]
         place = self.partner_look[gc.name]["buildAt"]
         money = wallets(gc)
-        assert money[partner] != money[seat], f"setup: both players have the same money {money}"
+        assert money.get(partner) != money[seat], f"setup: both players have the same money {money}"
         self.cell(f"{gc.name} {step}: BASES without a base", [
             f"BASES opened {look['base']} (partner's: {look['foreign']})"
             if look["base"] not in partner_bases or not look["foreign"] else "",
@@ -226,7 +229,7 @@ class Test:
             f"{BUILD} is at {look['buildAt']}, on an own base at {place}" if look["buildAt"] != place else "",
             f"other buttons {sorted(look['buttons'] - {'newBase'})}" if look["buttons"] - {"newBase"} != PARTNER_MENU else "",
             f"owner line {look['owner']!r}" if look["owner"] != f"Owner: {partner}" else "",
-            f"the money line is {look['funds']!r}, {seat} has {money[seat]} and {partner} {money[partner]}"
+            f"the money line is {look['funds']!r}, {seat} has {money[seat]} and {partner} {money.get(partner)}"
             if look["money"] != money[seat] else "",
             f"overlap: {look['overlaps']}" if look["overlaps"] else ""],
             f"{look['base']} of {partner}, with {BUILD} at {look['buildAt']}, the owner's name at {look['ownerAt']} "
@@ -317,7 +320,7 @@ class Test:
             f"{name} with the same {len(want)} buttons as the first base")
         self.look_at_partner(gc, partner_base, "after")
 
-        index = [b["name"] for b in fixture.geo(self.host)["bases"]].index(name)
+        index = fixture.base_index(self.host, name)
         for facility, x, y in (("STR_LIVING_QUARTERS", 1, 2), ("STR_HANGAR", 3, 2)):
             gc.ok({"cmd": "fac_build", "base": name, "facility": facility, "x": x, "y": y})
         for m in self.both():
@@ -426,7 +429,7 @@ class Test:
         self.open_bases(gc)
         host.ok({"cmd": "set_funds", "player": SEATS["host"], "value": 50000000})
         self.client.ok({"cmd": "set_funds", "player": SEATS["host"], "value": 50000000})
-        more = [f"more{i}" for i in range(MAX_BASES - 1 - len(base_names(host)))]
+        more = [f"more{i}" for i in range(MAX_BASES - 1 - len(base_names(host)) - len(fixture.silent_players()))]
         spots = [(LAND_LON + 0.05 * x, LAND_LAT - 0.05 * y) for y in range(6, 12) for x in range(-4, 5)]  # north of SITES
         spots = [s for s in spots if host.ok({"cmd": "globe_point", "lon": s[0], "lat": s[1]})["land"]]
         for (lon, lat), name in zip(spots, more):
@@ -438,7 +441,7 @@ class Test:
         hosts = self.open_bases(host)
         self.globe(host)
         self.cell(f"{gc.name}: the host has {len(more) + 1} bases", [
-            f"{len(base_names(host))} bases" if len(base_names(host)) != MAX_BASES - 1 else "",
+            f"{len(base_names(host))} bases" if len(base_names(host)) != len(more) + 1 else "",
             f"buttons {sorted(look['buttons'])}" if look["buttons"] != PARTNER_MENU | {"newBase"} else "",
             f"the host still has {BUILD}" if "newBase" in hosts["buttons"] else ""],
             f"{BUILD} stays on the open screen, the host has none")

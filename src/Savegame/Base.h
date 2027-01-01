@@ -395,7 +395,6 @@ public:
 	 * Removes confirmed pending transfers.
 	 */
 	bool removePendingTransfers(std::vector<Transfer*>* pendingTransfers);
-	void decreaseCoopTransferLimits();
 };
 
 }
