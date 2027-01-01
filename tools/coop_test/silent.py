@@ -64,12 +64,12 @@ AS_THE_CLIENT = ("spawn_craft",)
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
 SEAT_FIELDS = frozenset((
-    "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
+    "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coop_side", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
 SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
-LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
+LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "table", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
@@ -97,7 +97,8 @@ def renamed(value, field=None):
                     for k, v in value.items()}
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
-        if field in LISTS_BY_SEAT and len(value) == 4:
+        # "ready" is a list of seats in some answers and has one truth value for each seat in others
+        if len(value) == 4 and (field in LISTS_BY_SEAT or field == "ready" and all(isinstance(v, bool) for v in value)):
             return [value[SWAP.get(seat, seat)] for seat in range(4)]
         return [renamed(v, "seat" if field in SEAT_LISTS else None) for v in value]
     if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
@@ -355,6 +356,8 @@ class SilentPlayers:
         """The test's client is about to join. obj is its command with the real port."""
         if self.busy or gc in self.pilot.games:
             return
+        if self._host_of(obj) is None:
+            return          # nobody hosts there, the test wants the join to fail
         if self._comes_back(obj):
             self.client = gc
             return
