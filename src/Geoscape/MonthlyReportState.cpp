@@ -234,7 +234,10 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 		<< Unicode::formatFunding(SeparateEcon::localPlayerMaintenance(_game));
 	_txtMaintenance->setText(ss2.str());
 
-	const bool separate = _game->getCoopMod() && _game->getCoopMod()->isSeparateEconomy();
+	const bool economy = _game->getCoopMod() && _game->getCoopMod()->isSeparateEconomy();
+	// coop: an alien player has no wallet. Its report shows X-COM as a whole: the income, the upkeep of all bases and
+	// the whole bonus.
+	const bool separate = economy && !_game->getSavedGame()->pvpOneWorldAlienHere();
 	if (separate)
 	{
 		std::ostringstream playerCosts;
@@ -259,7 +262,7 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 	if (performanceBonus > 0)
 	{
 		// increase funds by performance bonus
-		if (!separate)
+		if (!economy)
 			_game->getSavedGame()->setFunds(_game->getSavedGame()->getFunds() + performanceBonus);
 		// display
 		std::ostringstream ss4;
@@ -330,9 +333,9 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 	{
 		// Separate judges the players' combined funds once, on the host, and both
 		// machines apply that verdict. Everyone else checks the local funds.
-		const bool inDebt = separate ? _separateDebt
+		const bool inDebt = economy ? _separateDebt
 			: _game->getSavedGame()->getFunds() <= _game->getMod()->getDefeatFunds();
-		const bool wasWarned = separate ? _separateWasWarned : _game->getSavedGame()->getWarned();
+		const bool wasWarned = economy ? _separateWasWarned : _game->getSavedGame()->getWarned();
 		// coop: the alien player of a PvP campaign is not told X-COM's balance. Its report keeps the verdict (the
 		// warning, the end of the campaign) without the debt words; X-COM's player ends the campaign for both.
 		const bool showsDebt = SeparateEcon::showsHostNotices(_game);

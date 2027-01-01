@@ -4008,6 +4008,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 					arr.append(j);
 				}
 			resp["soldiers"] = arr;
+			resp["ownEconomies"] = fresh->isSeparateCoopCampaign(); // the loaded world has a wallet per player
+			resp["playerFunds"] = Json::Value(Json::objectValue);
+			for (const auto& player : fresh->getSeparateCampaign().getPlayers())
+				resp["playerFunds"][player.first] = Json::Value::Int64(player.second.funds.empty() ? 0 : player.second.funds.back());
 			// `fresh`'s SavedBattleGame::load() (this save has
 			// a live battle) populated its _mapDataSets from Mod::getMapDataSet(name)
 			// - a CACHE that returns the Mod's ONE shared MapDataSet per name, the

@@ -8599,13 +8599,15 @@ bool coopResearchSeparate(Game* game)
 // campaign with private research every player's list sits in the one shared
 // save, and a plain read answers for this machine's own player; a seat's check
 // names that seat's player, so both machines read the same list for the same
-// unit (seat 0 is the host's player). Empty: no player to name (a seat outside
+// unit (seat 0 is the host's player). An alien player has no list, its checks
+// read the first X-COM player's. Empty: no player to name (a seat outside
 // 0..3, or one research list for everyone).
 static std::string coopSeatResearchPlayer(const SavedGame* live, int seat)
 {
 	if (!live || seat < 0 || seat > 3 || !live->usesSeparatePrivateResearch())
 		return std::string();
-	return connectionTCP::seatName(seat);
+	const std::string player = connectionTCP::seatName(seat);
+	return CoopSide::playerPlaysAliens(live, player) ? live->economyPlayers().front() : player;
 }
 
 bool coopSeatIsResearched(Game* game, int seat, const std::vector<const RuleResearch*>& req)
@@ -45013,15 +45015,13 @@ bool connectionTCP::isSeparateCampaign()
 		&& (CoopSide::gamemode(save) == 0 || CoopSide::gamemode(save) == 1 || CoopSide::pvpOneWorld(save));
 }
 
-// The per-player economy of a co-op Separate campaign: each player's wallet, research profile, faction, score
-// and mission ownership. A PvP campaign is stored as Separate too but keeps one wallet, global research and
-// vanilla score, so it never has one.
+// The per-player economy of a Separate campaign: each player's wallet, research profile, faction, score
+// and mission ownership. A PvP campaign is stored as Separate too. It has this economy for its X-COM players when
+// there are several of them; with one it keeps one wallet, global research and vanilla score.
 bool connectionTCP::isSeparateEconomy()
 {
 	SavedGame* save = _game ? _game->getSavedGame() : nullptr;
-	return save && save->isCoopSave()
-		&& save->getCampaignType() == CoopCampaignType::Separate
-		&& (CoopSide::gamemode(save) == 0 || CoopSide::gamemode(save) == 1);
+	return isSeparateCampaign() && save->isSeparateCoopCampaign();
 }
 
 // Static mirror of isSharedCampaign() for engine-level callers that hold no CoopMod
@@ -46985,11 +46985,13 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 		SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
 		const int hostDifficulty = static_cast<int>(_game->getSavedGame()->getDifficulty());
 		const int clientDifficulty = static_cast<int>(coopFile->getDifficulty());
-		// coop: factions, research profiles and template slots belong to a co-op Separate player; a PvP campaign has one research list and the world's template slots.
+		// coop: factions, research profiles and template slots belong to a player with a wallet of its own. A PvP campaign with one X-COM player has one research list and the world's template slots, and a host that plays the aliens gets none of them.
+		const bool hostPlaysXcom = !_game->getSavedGame()->pvpOneWorldAlienHere();
 		if (isSeparateEconomy())
 		{
-			separate.setFaction(connectionTCP::seatName(connectionTCP::localSeat()),
-				"difficulty:" + std::to_string(hostDifficulty));
+			if (hostPlaysXcom)
+				separate.setFaction(connectionTCP::seatName(connectionTCP::localSeat()),
+					"difficulty:" + std::to_string(hostDifficulty));
 			separate.setFaction(owner,
 				"difficulty:" + std::to_string(clientDifficulty));
 			auto researchNames = [](const SavedGame* save)
@@ -47002,8 +47004,9 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 			};
 			const std::vector<std::string> hostFactionResearch = researchNames(_game->getSavedGame());
 			std::vector<std::string> clientFactionResearch = researchNames(coopFile);
-			separate.setFactionResearch(connectionTCP::seatName(connectionTCP::localSeat()),
-				hostFactionResearch);
+			if (hostPlaysXcom)
+				separate.setFactionResearch(connectionTCP::seatName(connectionTCP::localSeat()),
+					hostFactionResearch);
 			separate.setFactionResearch(owner, clientFactionResearch);
 			// Faction-start discoveries may exist in the temporary world's global list
 			// or in a profile created before the final network player name was known.
