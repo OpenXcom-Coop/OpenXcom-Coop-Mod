@@ -43,6 +43,8 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 from test_campaign_rejoin import Stop, coop, dlg, hash_ok, log, pos, q, short, stack, top, wait, walk_far  # noqa: E402
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 KEYS = {"tcp": "53911", "udp": "53913", "upload": "53915"}
 PIECE = 48 * 1024                   # connectionTCP::loopData's piece size
 PAD = 500                           # finished missions of about 200 bytes: the campaign needs three pieces

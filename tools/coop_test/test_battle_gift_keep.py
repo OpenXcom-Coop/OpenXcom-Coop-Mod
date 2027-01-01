@@ -46,6 +46,8 @@ import test_battle_gift as GF  # noqa: E402
 import test_skirmish_rejoin_battle as SRB  # noqa: E402
 from test_battle_end_rules import wait_until  # noqa: E402
 
+SILENT_SKIP = "has more in the craft than it holds when a third player's soldier is aboard"
+
 KEY = "48619"
 STEP_S = 30                               # every bounded wait (measured: each step <= 3 s, the rejoin 5.5 s in all)
 TRADITIONAL = "traditional"

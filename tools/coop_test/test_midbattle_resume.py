@@ -31,6 +31,8 @@ import session
 from room_service_stub import RoomServiceStub
 from test_room_service_campaign import connect_through_a_room
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 SDLK_ESCAPE = 27
 
 

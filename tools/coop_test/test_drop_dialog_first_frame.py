@@ -34,6 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session  # noqa: E402
 from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT, cpu_load, cpu_text  # noqa: E402
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 KEY = "49203"
 POLL_S, SEEN_S, TRAIL_S, LATE_S, HOLD_S, READY_S, QUIET_S, N_CYCLES = 0.02, 10.0, 2.0, 2.0, 120.0, 10.0, 2.0, 3
 RC_OK = (0, 3221226505)

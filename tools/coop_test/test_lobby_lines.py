@@ -26,6 +26,8 @@ from repro_atom_kneel import skirmish_client_at_browser
 import geo
 import session
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 KEY_ESCAPE = 27
 SAVE, EARLIER = "Kept campaign", "Earlier.sav"
 HINT = "switch player"

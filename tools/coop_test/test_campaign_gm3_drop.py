@@ -51,6 +51,8 @@ import test_campaign_battle_gm3 as G3B  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_campaign_rejoin as CR  # noqa: E402
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 # ----- fixture values -----
 KEY = "48034"
 SEED = 1                                     # set on the X-COM client right before each confirm_landing

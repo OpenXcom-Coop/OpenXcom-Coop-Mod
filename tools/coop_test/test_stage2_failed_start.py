@@ -50,6 +50,8 @@ from test_multistage import run_spine, FACTION_PLAYER  # noqa: E402
 from test_multistage_end import stage_guards, kill_all, close_end_turn, bview, MISSION_LANDING  # noqa: E402
 from test_cydonia_coop_start import _craft_and_soldiers, _seat, _aboard  # noqa: E402
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 KEY = "48586"
 W, POLL, RJ = 15.0, 0.2, 60.0
 UNWIND, PARK = "failed battle start (", "part 2 waits for the partner"

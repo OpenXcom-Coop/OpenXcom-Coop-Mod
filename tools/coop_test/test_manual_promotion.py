@@ -33,6 +33,8 @@ import test_coop_client_mission_abort as abort_flow  # noqa: E402
 import test_separate_equipment_templates as sep_templates  # noqa: E402  (main-guarded: drain_to_geoscape)
 from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 OPT = "oxceManualPromotions"
 BOOT_SHARED = ("manual_promotion_shared", (49290, 49291, 47280))      # SHARED; lobby 47280
 BOOT_SEPARATE = ("manual_promotion_separate", (49292, 49293, 47282))      # SEPARATE; lobby 47282
