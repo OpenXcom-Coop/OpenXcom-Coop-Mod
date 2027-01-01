@@ -22,6 +22,7 @@
     "test_shared_players_globe",
     "test_shared_players_orders",
     "test_shared_players_owners",
+    "test_teams_lobby",
     "test_three_players_connected"
   ],
   "waiting": {
@@ -56,6 +57,11 @@
     "test_shared_players_gear": "not green yet",
     "test_shared_players_month": "not green yet",
     "test_shared_players_repair": "not green yet",
-    "test_shared_players_start": "not green yet"
+    "test_shared_players_start": "not green yet",
+    "test_teams_campaign_four": "waits for votes that only the voters see",
+    "test_teams_campaign_three": "waits for votes that only the voters see",
+    "test_teams_four": "waits for votes that only the voters see",
+    "test_teams_saved_battle": "waits for votes that only the voters see",
+    "test_teams_three": "waits for votes that only the voters see"
   }
 }
