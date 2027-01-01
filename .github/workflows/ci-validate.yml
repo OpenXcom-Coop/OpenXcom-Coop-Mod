@@ -145,7 +145,7 @@ jobs:
           echo "::error::Outside PR: a maintainer must review the diff and apply the 'safe-to-test' label to run the coop test gate."
           exit 1
 
-  # Splits the suite into 6 runtime-balanced shards, ONCE, from the previous run's
+  # Splits the suite into 7 runtime-balanced shards, ONCE, from the previous run's
   # measured durations (Actions cache, falling back to main's cache) laid over the
   # checked-in tools/ci/test_weights.json. Every shard consumes this one plan, so a
   # cache refresh mid-run cannot make two shards disagree about who runs what.
@@ -166,7 +166,7 @@ jobs:
           restore-keys: coop-timings-                  # newest cache from this branch, else main
 
       - shell: pwsh
-        run: ./tools/ci/plan_shards.ps1 -Of 6 -Timings .ci_timings/timings.json -Out shard-plan.json
+        run: ./tools/ci/plan_shards.ps1 -Of 7 -Timings .ci_timings/timings.json -Out shard-plan.json
 
       - uses: actions/upload-artifact@v4
         with: { name: shard-plan, path: shard-plan.json, if-no-files-found: error, retention-days: 7 }
@@ -191,7 +191,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false          # one shard's failure must not hide the others' results
-      matrix: { shard: [1, 2, 3, 4, 5, 6] }
+      matrix: { shard: [1, 2, 3, 4, 5, 6, 7] }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -218,7 +218,7 @@ jobs:
         shell: pwsh
         run: ./tools/ci/stage_data.ps1
 
-      - name: Coop test suite (headless, shard ${{ matrix.shard }}/6)
+      - name: Coop test suite (headless, shard ${{ matrix.shard }}/7)
         # No step wall-clock timeout: run_coop_suite.ps1 enforces a per-test budget +
         # per-test hard-kill (slow_test_exceptions.json), which replaced the 25-minute
         # shard wall that used to spuriously kill a shard as the suite grew.
