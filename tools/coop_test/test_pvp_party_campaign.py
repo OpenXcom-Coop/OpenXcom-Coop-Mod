@@ -7,8 +7,9 @@ out. The game is hosted over TCP, because a player leaves and comes back.
 
 Month 1
   start      everybody waits for the last first base, every X-COM player has a base, a wallet and a crew
-  missions   the UFOs that the game sends in two weeks: each one is on every alien player's globe with its details as soon
-             as it flies, and on an X-COM player's globe only after X-COM has detected it
+  missions   the UFOs that the game sends in two weeks, and one more that flies far from every radar: each one is on every
+             alien player's globe with its details as soon as it flies, and on an X-COM player's globe only after X-COM has
+             detected it
   orders     every X-COM player pays from the own wallet, the alien players' orders are refused
   landing    the last X-COM player's Skyranger lands with one soldier of each X-COM player. The aliens are dealt to all
              alien players. One whole round is played: a side's turn ends with its last player's END TURN. Then one
@@ -49,6 +50,8 @@ LAYOUTS = {"two_two": (1, 3), "three_one": (0,)}
 KILLED = {"two_two": 3, "three_one": 2}             # whose game is killed in the battle
 LEAVES = {"two_two": 2, "three_one": 3}             # who leaves on the globe
 SEED = 1
+HIDDEN = {"type": "STR_MEDIUM_SCOUT", "mission": "STR_ALIEN_RESEARCH", "region": "STR_NORTH_AMERICA", "trajectory": "P0",
+          "state": "flying", "detected": False, "lon": -2.2, "lat": 0.5}         # over the Pacific
 MISSION_DAYS = 15
 MONTHS = {1: 31, 2: 28}                             # the last days of January and February 1999
 AWAY = ("waits", "seat", "sides", "bases", "wallets")
@@ -94,6 +97,7 @@ class Campaign(PP.Rows):
         p = self.p
         flown, hidden, late, leaked = {}, [], [], []
         p.host.ok({"cmd": "set_seed", "seed": SEED})
+        p.host.ok(dict(HIDDEN, cmd="spawn_ufo"))
 
         def ufos(gc):
             return {u["uniqueId"]: u for u in gc.ok({"cmd": "globe_view"})["ufos"] if u["status"] != IGNORED}

@@ -15,8 +15,9 @@ Cells:
   asked   the landing question opens for the owner of the craft and for nobody else
   sides   every machine: each soldier is commanded by its owner's seat, every alien by seat 2
   page    each player with a soldier in the battle has SELL on the page of recovered items, the alien player has none
-  sale    one of them sells everything: the sum goes in equal shares to the players who had a soldier in the battle, no
-          other wallet changes, and all wallets are equal on every machine
+  sale    one of them sells everything: the sum goes in equal shares to the players who had a soldier in the battle, what
+          does not divide goes to the first of them by seat, one dollar each. No other wallet changes, and all wallets are
+          equal on every machine
   event   row event only: the event's window opens for the owner of the craft and for nobody else, and its money goes to
           that player's wallet on every machine
   equal   everybody back on the globe, every world equal to the host's
@@ -139,8 +140,8 @@ def page_and_sale(p, row, crewed):
     total = next((t for t in P3.rows(seller).get("texts") or [] if t.upper().startswith("VALUE OF SALES")), "")
     value = int(re.sub(r"\D", "", total) or 0)
     P3.click(seller, "Sell/Sack")
-    part = value // len(fought)
-    want = {n: w + (part if n in [p.names[s] for s in fought] else 0) for n, w in before.items()}
+    part = {p.names[s]: PP.share(value, len(fought), place) for place, s in enumerate(fought)}
+    want = {n: w + part.get(n, 0) for n, w in before.items()}
     PP.wait(lambda: all(PP.wallets(gc) == want for gc in p.all), PAGE_S)
     got = {s: PP.wallets(p.seat(s)) for s in PP.seats(p)}
     evidence(f"{row}.sale", value=value, before=before, wallets=got)
