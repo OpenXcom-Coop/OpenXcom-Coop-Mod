@@ -22,6 +22,7 @@
 #include "CoopConnectFailure.h"
 #include "CoopLines.h"
 #include "CoopMapFiles.h"
+#include "CoopAbsence.h"
 #include "CoopSocket.h"
 #include "CoopStreams.h"
 #include "CoopJson.h"
@@ -284,6 +285,10 @@ static void coopTakeHostOptions(Game* game, const Json::Value& o)
 static std::map<int, std::vector<std::string>> g_customBattleSquads;
 // coop: CLIENT - the last custom_battle_squad payload put on the wire ("" = none yet).
 static std::string g_customBattleSquadSent;
+// coop: CLIENT - the soldiers in that payload. HOST - the soldiers of its own crew that made room for the squads.
+static int g_customBattleSquadSize = 0;
+static int g_hostCrewLeftOut = 0;
+void coopNoteHostCrewLeftOut(int soldiers) { g_hostCrewLeftOut = soldiers; }
 // how much space does the host have in the craft?
 int _hostSpace;
 
@@ -851,6 +856,7 @@ void CoopSession::resetSession()
 	customBattleSquadChosen = false;
 	g_customBattleSquads.clear();
 	g_customBattleSquadSent.clear();
+	g_customBattleSquadSize = g_hostCrewLeftOut = 0;
 	CoopStreams::stopAll(); // a world that was still arriving ends with the session
 	customBattleResumePending = false;
 	customBattleResumeLoading = false;
@@ -921,6 +927,7 @@ void CoopSession::onClientDrop()
 		customBattleSquadChosen = false;
 		g_customBattleSquads.clear();
 		g_customBattleSquadSent.clear();
+		g_customBattleSquadSize = g_hostCrewLeftOut = 0;
 	}
 }
 
@@ -7969,7 +7976,12 @@ static std::atomic<bool> g_coopTestHoldWorldLoad{false};
 static std::atomic<bool> g_coopTestHoldStreamEnd{false};
 static std::atomic<bool> g_coopTestStreamEndHolding{false};
 
-void coopTestHoldWorldStreamArm(bool on) { g_coopTestHoldWorldStream.store(on); }
+static std::atomic<int> g_coopTestHoldWorldSeat{0}; // whose copy waits, 0 = everybody's
+void coopTestHoldWorldStreamArm(bool on, int seat)
+{
+	g_coopTestHoldWorldSeat.store(seat);
+	g_coopTestHoldWorldStream.store(on);
+}
 bool coopTestHoldWorldStreamArmed() { return g_coopTestHoldWorldStream.load(); }
 void coopTestHoldWorldAdoptArm(bool on) { g_coopTestHoldWorldAdopt.store(on); }
 bool coopTestHoldWorldAdoptArmed() { return g_coopTestHoldWorldAdopt.load(); }
@@ -7990,12 +8002,15 @@ bool coopTestStreamEndIsHeld()
 	return g_coopTestStreamEndHolding.load();
 }
 
-// The streaming thread asks: whether a world waits before its final MAP_RESULT_LOAD_PROGRESS.
-bool coopTestWorldStreamIsHeld()
+// The streaming thread asks: whether this player's world waits before its final MAP_RESULT_LOAD_PROGRESS.
+bool coopTestWorldStreamIsHeld(int seat)
 {
-	static bool holding = false;
-	static Uint32 since = 0;
-	const bool armed = g_coopTestHoldWorldStream.load();
+	static std::map<int, bool> holdingBySeat;
+	static std::map<int, Uint32> sinceBySeat;
+	bool& holding = holdingBySeat[seat];
+	Uint32& since = sinceBySeat[seat];
+	const int only = g_coopTestHoldWorldSeat.load();
+	const bool armed = g_coopTestHoldWorldStream.load() && (only == 0 || only == seat);
 	if (armed && !holding)
 	{
 		holding = true;
@@ -17953,13 +17968,12 @@ int busyOwnerSeat()
 	if (g_coopClientRunningActionId != 0)
 		return me;  // MY admitted action is what is running - not waiting on anyone
 
-	// In a co-op battle with parallel turns (parallelTurnActive(): never PvP, never the baton mode) - ANOTHER seat's
-	// action that this client is applying names that seat for as long as it runs here: the oldest open one
+	// In a battle with parallel turns (never the baton mode) - the action of ANOTHER seat of this player's side
+	// that this client is applying names that seat for as long as it runs here: the oldest open one
 	// (g_coopClientOpenActor, from its first non-consequence ev to its bt_action_end) whose unit a seat commands, by the
-	// HOST arm's commander rule above. A unit no seat commands (the AI's) names nobody; this seat's own units are
-	// skipped, so a held order keeps the bridge below.
-	const int gamemode = connectionTCP::getCoopGamemode();
-	if (gamemode != 2 && gamemode != 3 && coopBattleAuthority().turnMode.load() == CoopTurnMode::Parallel)
+	// HOST arm's commander rule above. A unit no seat commands (the AI's) names nobody; an opponent's and this seat's
+	// own units are skipped, so a held order keeps the bridge below.
+	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Parallel)
 	{
 		SavedBattleGame* save = connectionTCP::getStaticBattle();
 		for (const auto& rec : g_coopClientOpenActor)
@@ -17971,7 +17985,7 @@ int busyOwnerSeat()
 			if (actor->getFaction() != actor->getOriginalFaction())
 				commander = findUnitById(save, actor->getMindControllerId());
 			const int seat = commander ? (int)commander->getCoopSeat() : 0;
-			if (seat >= 0 && seat != me)
+			if (seat >= 0 && seat != me && coopBattleAuthority().factionOf(seat) == coopBattleAuthority().factionOf(me))
 				return seat;
 		}
 	}
@@ -23515,6 +23529,18 @@ bool coopAbortVoteHolds(const char* held)
 		Log(LOG_INFO) << "[coop-abort] host: " << held << " held - the abort vote is in progress";
 	}
 	return true;
+}
+
+// True when a player of the other side is in the battle with the player at @a seat.
+static bool coopHasOpponent(int seat)
+{
+	const BattleAuthority& a = coopBattleAuthority();
+	for (int other = 0; other < COOP_MAX_SEATS; ++other)
+	{
+		if (a.seatMapped(other) && a.factionOf(other) != a.factionOf(seat))
+			return true;
+	}
+	return false;
 }
 
 // Either side of a PvP battle may give it up on its own turn: true when the abort @a seat asks for needs no vote,
@@ -30749,6 +30775,10 @@ std::string waitBannerText(BattlescapeState* bs)
 		}
 		if (owner < 0 || owner == me)
 			return std::string();
+		// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
+		if (coopBattleAuthority().seatCount() > 2
+			&& coopBattleAuthority().factionOf(owner) != coopBattleAuthority().factionOf(me))
+			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
 		if (name.empty())
 			return std::string();
@@ -31206,6 +31236,25 @@ void showSpectatorMode()
 	// same reasoning as showEquipFrozen() - an entry notice, not an answer, so it
 	// keeps its documented until-replaced lifetime and is not dwell-cleared.
 	showRefusalKey("STR_COOP_SPECTATOR_MODE", BannerClass::Notice);
+}
+
+void showSquadLeftOut(SavedBattleGame* battle)
+{
+	BattlescapeState* bs = activeBattlescapeState();
+	const BattleAuthority& a = coopBattleAuthority();
+	if (!bs || !battle || battle->getTurn() > 1 || a.seatCount() <= 2
+		|| !bs->getGame()->getSavedGame() || bs->getGame()->getSavedGame()->getMonthsPassed() != -1)
+		return; // a campaign's craft, or a battle that goes on
+	int leftOut = g_hostCrewLeftOut;
+	if (!a.hostSim)
+	{
+		leftOut = g_customBattleSquadSize;
+		for (const BattleUnit* unit : *battle->getUnits())
+			leftOut -= unit && unit->getGeoscapeSoldier() && a.commandsUnit(unit, a.localSeat) ? 1 : 0;
+	}
+	g_hostCrewLeftOut = g_customBattleSquadSize = 0; // said once
+	if (leftOut > 0)
+		setBanner(bs, bs->getGame()->getLanguage()->getString("STR_COOP_SQUAD_LEFT_OUT", leftOut), BannerClass::Notice);
 }
 
 // Test/introspection: how many times freezeBattleInputUntilActive()
@@ -33640,6 +33689,7 @@ void selectOwnUnitAtEntry(Game* game)
 		return;
 
 	g_entrySelectDoneBattleId = battleId; // one-shot from here on
+	CoopBattleUi::showSquadLeftOut(battle);
 
 	// Already sitting on a unit this seat commands? Keep vanilla's choice - the
 	// only rule is that a seat never STARTS on a unit it cannot command.
@@ -38018,6 +38068,7 @@ void connectionTCP::sendCustomBattleSquad()
 			root["soldiers"].append(coopSerializeGuestSoldier(_game, soldier));
 	}
 	const std::string payload = root.toStyledString();
+	g_customBattleSquadSize = (int)root["soldiers"].size();
 	if (payload == g_customBattleSquadSent)
 		return;
 	g_customBattleSquadSent = payload;
@@ -39314,6 +39365,16 @@ void connectionTCP::updateCoopTask()
 		{
 			Log(LOG_WARNING) << "[coop-save] deferred save dropped: no live BattlescapeState at quiescence";
 		}
+	}
+
+	// A client that plays while another player is away: its waiting window. A walk or a shot is drawn to its end first, and
+	// that goes on only while the map is the top screen. Between two steps of a walk nothing is queued here, so the action
+	// counts as running until the host has closed it.
+	{
+		const bool mapOnTop = !_game->getStates().empty() && dynamic_cast<BattlescapeState*>(_game->getStates().back());
+		CoopAbsence::pump(_game, g_battleFrozen.load()
+			|| (coopQuiescentNow && CoopPump::queueDepth() == 0 && g_coopClientOpenActor.empty()
+				&& !(mapOnTop && CoopGhost::queueDepth() > 0)));
 	}
 
 	// The partner is back already: nothing is left to wait for (the window could not be closed any more).
@@ -41322,6 +41383,7 @@ void connectionTCP::abortVotePump(bool quiescent)
 	// at quiescence. The alien side: X-COM has won, as if every alien were down.
 	const BattlescapeTally t = save->getBattleGame()->tallyUnits();
 	g_aliensSurrender = a.factionOf(g_abortVoteStarter) == (int)FACTION_HOSTILE;
+	g_xcomRetreats = !g_aliensSurrender && coopHasOpponent(g_abortVoteStarter);
 	Json::Value note(Json::objectValue);
 	note["appliedMs"] = Json::UInt(SDL_GetTicks());
 	note["quiescentAtApply"] = quiescent;

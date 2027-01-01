@@ -14422,6 +14422,7 @@ bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req
 
 /**
  * Text hooks. Same C1061 reason as the dispatchers above.
+ *  player_row  host only: a player without a game in the table of players, see below.
  *  name_list  {names: [..]} or {seats: [..]}: the text that windows and messages show for a list of players.
  *  top_texts  read-only: {state, texts: [{text, visible, x, y, w, h, textW, textH, lines}]} of every Text of the top
  *             screen, in the order they were added to it. w and h are the field, textW and textH the space the text needs.
@@ -14477,6 +14478,46 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 				.arg(CoopNames::list(_game->getLanguage(), names)), _game->getStates().back()->getPalette(),
 				_game->getMod()->getInterface("transferMenu")->getElement("errorMessage")->color, "BACK13.SCR",
 				_game->getMod()->getInterface("transferMenu")->getElement("errorPalette")->color));
+		resp["ok"] = true;
+		return true;
+	}
+	// player_row {name, state[, byChoice][, repair]}: gives a player who has no game of its own a place in the host's table and
+	// takes it to this state the way the connection code does, so the clients hear of it. state "free" takes the place away.
+	if (cmd == "player_row")
+	{
+		const std::string name = req["name"].asString();
+		const std::string state = req["state"].asString();
+		if (!connectionTCP::getServerOwner() || CoopPlayers::mySeat() != 0)
+		{
+			resp["error"] = "player_row: only on the host of a session";
+			return true;
+		}
+		int seat = CoopPlayers::seatOf(name);
+		if (state == "gone" || state == "free")
+		{
+			CoopPlayersKeeper::setStarted(state == "gone");
+			if (state == "free" && !CoopPlayers::isConnected(seat))
+				CoopPlayersKeeper::admit(name); // only a player who is here can give the place back
+			CoopPlayersKeeper::left(seat, req.get("byChoice", false).asBool());
+		}
+		else
+		{
+			if (seat < 0)
+				CoopPlayersKeeper::setStarted(false); // a running game takes nobody new
+			if (!CoopPlayers::isConnected(seat))
+				seat = CoopPlayersKeeper::admit(name);
+			if (CoopPlayers::player(seat).repairing)
+				CoopPlayersKeeper::endRepair(seat, state == "playing");
+			else if (req.get("repair", false).asBool())
+				CoopPlayersKeeper::beginRepair(seat);
+			else
+				CoopPlayersKeeper::setState({ seat }, state == "joining" ? CoopPlayerState::Joining
+					: state == "loading" ? CoopPlayerState::Loading : CoopPlayerState::Playing);
+		}
+		CoopPlayersKeeper::setStarted(true);
+		if (state == "playing") // what the host does when a player confirms the world
+			connectionTCP::session.resumeAck = CoopPlayers::allPlaying();
+		resp["seat"] = seat;
 		resp["ok"] = true;
 		return true;
 	}
@@ -18060,7 +18101,8 @@ std::string TestServer::execute(const std::string& line)
 			// TEST-ONLY, one branch for
 			// the four test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
 			// world streamer then waits before its final MAP_RESULT_LOAD_PROGRESS send (10 ms sleeps, 60 s safety cap;
-			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
+			// the host log says "[coop-test] hold_world_stream: holding" while it waits). {seat: 1..3} = only that player's
+			// copy, the others go on. hold_world_adopt (CLIENT)
 			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
 			// a restreamed world then waits unloaded. hold_stream_end (HOST) {on: true}: the streamer waits between the two
 			// steps that end a stream; `holding` = it waits there now, `busy` = this host still counts as sending and turns
@@ -18070,7 +18112,7 @@ std::string TestServer::execute(const std::string& line)
 			if (req.isMember("on"))
 			{
 				const bool on = req.get("on", false).asBool();
-				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on);
+				if (stream) coopTestHoldWorldStreamArm(on, req.get("seat", 0).asInt()); else if (load) coopTestHoldWorldLoadArm(on);
 				else if (end) coopTestHoldStreamEndArm(on); else coopTestHoldWorldAdoptArm(on);
 				Log(LOG_INFO) << "[coop-test] " << cmd << ": " << (on ? "armed" : "released");
 			}

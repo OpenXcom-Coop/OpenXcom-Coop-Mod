@@ -1322,6 +1322,9 @@
     <ClCompile Include="CoopMod\CoopConnectFailure.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CoopAbsence.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopMapFiles.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -3211,6 +3214,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\DirectConnect.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopAbsence.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopMapFiles.h">
