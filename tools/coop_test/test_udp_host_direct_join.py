@@ -23,8 +23,8 @@ the server browser, presses Direct Connect, types 127.0.0.1 and that port, picks
   cancelled_search   CANCEL while the game still looks for the room: the join ends, and the host gets no player
   cancelled_wait     CANCEL while the join waits for the host, then START HOST over TCP: the lobby stays as it is
 
-Direct Connect over UDP finds the host's room by asking the host's address on the LAN discovery port (39002), which
-only one game on the machine can hold: never run this test beside another test that hosts a UDP room.
+Direct Connect over UDP finds the host's room by asking the host's address on the LAN discovery port
+(harness.LAN_PORT), which only one game can hold.
 
 Two games. ONE run; exit 0 only all PASS, else 2."""
 
@@ -35,7 +35,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import EXE, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
+from harness import EXE, LAN_PORT, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from rendezvous_stub import RendezvousStub
 from test_join_checks_udp import listed
@@ -154,7 +154,7 @@ def old_search():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asker:
         asker.settimeout(1.0)
         asker.sendto(json.dumps({"type": "OPENXCOM_LAN_DISCOVER", "version": 2, "game_version": "", "mod_hash": ""}).encode(),
-                     ("127.0.0.1", 39002))
+                     ("127.0.0.1", LAN_PORT))
         try:
             return json.loads(asker.recv(1200))
         except OSError:

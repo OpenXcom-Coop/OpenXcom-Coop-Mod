@@ -95,6 +95,18 @@ command and answer, so a test always finds its client at seat 1. Only what a
 test reads from a save, a log or a report has the real number, that is
 `harness.CLIENT_SEAT`. A file that cannot run this way says why in a line
 `SILENT_SKIP = "reason"`. The runner prints these files and their reasons.
+With `--silent-players 1` only one more player joins, so three games run instead
+of four: player 3 in the first way, player 2 in the second.
+
+## Everybody plays
+
+`everybody_plays.py --players 4 --mode shared` lets every player press things at
+random at the same time: on the globe, in the bases and in battle. After each
+round all games are compared, and nobody may have asked for a repair. Modes:
+`shared`, `separate` and `battle` (a custom battle). `--rounds`, `--presses`
+(per player and round) and `--minutes` say how long it runs. It prints its seed,
+and `--seed` presses the same things again. Start it by hand, no runner takes
+it. All presses are in `presses.txt` next to the host's log.
 
 ## Tests
 
@@ -104,6 +116,12 @@ test reads from a save, a log or a report has the real number, that is
 - `test_bug_fixes.py` - owner resolution, notice display, dialog flicker, etc.
   Exposes `bootstrap_fresh_session()` and `own_base()` reused by other tests.
 - `test_gift_rollback.py` - host-save-is-authority rollback of a gift, both directions.
+- `test_report_two_players.py` - one game: the reports of two players wait side by side, and their windows come one after the other.
+- `test_party_abort_vote.py` - three players: everybody with a living soldier is asked whether to give up the battle, one NO is enough to go on, a player without a living soldier is not asked.
+- `test_party_battle_repair.py` - three players: one player's copy of the battle goes wrong, only that player gets it again, and both reports name the player.
+- `test_party_full_craft.py` - four players fill the Skyranger, everybody equips and walks out, and the soldiers go home with their owners.
+- `test_party_slow_line.py` - four players, one of them on a slow line: orders, the start of a battle, steps and turns, nobody loses the session.
+- `test_party_traffic.py` - three players, one month: every world is equal after each order, and the host does not send more than 600 kB to a player.
 - `test_party_seats.py` - one player is slow, silent, dropped and back, or leaves and joins again; the others stay as they are.
 - `test_silent_player.py` - a player who does nothing holds nobody up: three days of a Separate campaign, a battle with traditional and with parallel turns, an abort vote.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
