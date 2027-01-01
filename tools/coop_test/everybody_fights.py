@@ -192,9 +192,9 @@ class Battle(plays.Run):
         raise AssertionError("the windows did not close: %s" % self.p.describe())
 
     def close(self, n, gc, top, choice):
-        if top == "CoopState" and PB.page_open(gc):
-            # "X-COM has left the battle", over the page of those who played the aliens
-            if gc.cmd({"cmd": "coop_dialog_info"}).get("backVisible"):
+        if top == "CoopState" and PB.page_open(gc):     # one side has left or given up: the other side reads it over the page
+            window = gc.cmd({"cmd": "coop_dialog_info"})
+            if window.get("backVisible") is True and str(window.get("backText")).strip().upper() == "OK":
                 gc.cmd({"cmd": "coop_dialog_back"})
             return
         if top in ("BattlescapeState", PAGE, "MainMenuState") or PB.page_open(gc):
