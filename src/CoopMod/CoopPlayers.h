@@ -95,6 +95,7 @@ struct CoopPlayerEvent
 	int seat = -1;
 	bool ok = true;
 	int from = -1;
+	std::string name; // whose: after Left in a lobby the table has somebody else on that seat already
 };
 
 /**
