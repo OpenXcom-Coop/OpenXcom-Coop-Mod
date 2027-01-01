@@ -10,6 +10,9 @@ Rows (one boot; the link is slow only for the two transfers):
                 both are on the geoscape.
   after battle  the host closes its debriefing at once and is back on its geoscape while the post-battle world is still
                 on its way. The host sends that world once and no machine writes a report.
+  silence       the client's copy differs for one check value of the host, then nothing arrives for 4 s, and right after
+                that the copies are equal again. This is what an order looks like whose result waits behind lost packets.
+                No machine writes a report.
   real desync   the client's copy of the other player's wallet is changed. Each machine writes exactly one report and the
                 wallets are equal again.
 Both transfers must outlast the 3 s, or the row fails as a setup failure.
@@ -37,6 +40,7 @@ SLOW_MS = 250           # each way
 SLOW_BYTES_PER_S = 16000  # each way: about twice what the running geoscape needs
 MIN_TRANSFER_S = checksum.DEBOUNCE_S + 1.0
 ADOPT_S = 60
+SILENCE_S = checksum.DEBOUNCE_S + 1.0
 STAMP = re.compile(r"^\[(?:\d+-){2}\d+_(\d+)-(\d+)-([\d.]+)\]")
 
 
@@ -116,6 +120,31 @@ def row_after_battle(host, client, link):
           flush=True)
 
 
+def row_silence(host, client, link):
+    slow(link, False)
+    before = checksum.resync(client)["requests"], reports(host), reports(client)
+    right = checksum.profiles(host)["HostPlayer"][0]
+
+    def differs_once_more():
+        seen = checksum.resync(client)["mismatches"]
+        ok, _ = BES.wait_until(lambda: checksum.resync(client)["mismatches"] > seen, 5, 0.01)
+        assert ok, ("silence setup: the host's check value did not arrive", checksum.resync(client))
+    client.ok({"cmd": "set_funds", "player": "HostPlayer", "value": right - 1000})
+    try:
+        differs_once_more()
+        link.cut = True
+        time.sleep(SILENCE_S)
+        link.cut = False
+        differs_once_more()
+    finally:
+        link.cut = False
+        client.ok({"cmd": "set_funds", "player": "HostPlayer", "value": right})
+    time.sleep(1.0)
+    after = checksum.resync(client)["requests"], reports(host), reports(client)
+    assert after == before, ("silence: a false desync: requests, reports of host and client", after, "before", before)
+    print("PASS silence: no desync report after %.0f s without a message" % SILENCE_S, flush=True)
+
+
 def row_real_desync(host, client, link):
     slow(link, False)
     before = reports(host), reports(client)
@@ -137,7 +166,8 @@ def main():
             gc.spawn()
         for gc in (host, client):
             gc.connect()
-        for name, row in (("join", row_join), ("after battle", row_after_battle), ("real desync", row_real_desync)):
+        for name, row in (("join", row_join), ("after battle", row_after_battle),
+                          ("silence", row_silence), ("real desync", row_real_desync)):
             t0 = time.time()
             try:
                 row(host, client, link)
