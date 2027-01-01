@@ -61,6 +61,7 @@
     "test_shared_players_orders",
     "test_shared_players_owners",
     "test_shared_players_repair",
+    "test_shared_players_three_months",
     "test_solo_battle_many_players",
     "test_teams_campaign_four",
     "test_teams_campaign_three",

@@ -249,6 +249,7 @@ def test_rejoin_hold_and_freeze():
         # registered client rejoins from a fresh process + empty dir
         client2 = GameClient("client", 48726, make_user_dir("dlg4_client2"))
         client2.spawn(); client2.connect()
+        session.keep_waiting(host)
         client2.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": "47912", "player": "ClientPlayer"})
 
         # bug 4: after loading its world, the client holds with the resume message

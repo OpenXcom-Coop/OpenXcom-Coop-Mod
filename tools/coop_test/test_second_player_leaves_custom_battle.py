@@ -89,9 +89,6 @@ def comes_back(name, host, client, join):
 
     def playing():
         LW.popups(host, client)
-        d = dlg(host)
-        if d.get("code") == WAIT_PLAYERS and d.get("backVisible") is True:
-            q(host, {"cmd": "coop_dialog_back"})
         return top(host) == top(client) == BS and q(host, {"cmd": "get_coop"}).get("coopSession") is True
     ok = seen(playing, 45.0, 0.2)
     cell(name + " the player is back in the battle", ok, {"client": world(client), "host": LW.host_view(host)})

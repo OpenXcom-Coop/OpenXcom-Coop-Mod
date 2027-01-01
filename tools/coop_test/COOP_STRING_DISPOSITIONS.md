@@ -251,6 +251,8 @@ allowed as long as its row says so.
 | STR_COOP_LOBBY_STATUS | WIRED | - | The heading of the lobby's READY column. |
 | STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once somebody has joined: `{N}` = how many players are here. |
 | STR_COOP_LOBBY_CHOOSE_THEN_READY | WIRED | - | The same line for the host of a new custom battle: a setting changed later takes READY back, so the settings come first. |
+| STR_COOP_LOBBY_CHOOSE_AND_EQUIP | WIRED | - | The same line while the host has not opened EQUIP CRAFT in the battle settings. Before that nobody else can choose soldiers. Not when everybody plays the aliens. |
+| STR_COOP_LOBBY_EQUIP_THEN_READY | WIRED | - | The same line for another player on X-COM's side who has not opened the own EQUIP CRAFT: without it that player has no soldiers in the battle. |
 | STR_COOP_LOBBY_ALL_READY_PRESS | WIRED | - | The same line for the host when everybody has pressed READY: `{0}` = the button that starts. |
 | STR_COOP_LOBBY_ALL_READY_BATTLE | WIRED | - | The same for the others before a custom battle: `{0}` = the host's name. |
 | STR_COOP_LOBBY_ALL_READY_CAMPAIGN | WIRED | - | The same for the others before a new campaign: `{0}` = the host's name. |

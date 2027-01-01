@@ -216,7 +216,7 @@ def resumes(host):
     """the second player is back: the host's RESUME comes, and is pressed"""
     def ready():
         RJ.clear_popups(host, 1)
-        return host.cmd({"cmd": "coop_dialog_info"}).get("backVisible") is True
+        return session.everybody_is_back(host)
     back = wait(ready, 60.0)
     host.cmd({"cmd": "coop_dialog_back"})
     return back

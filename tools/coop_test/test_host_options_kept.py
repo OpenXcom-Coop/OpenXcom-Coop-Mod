@@ -212,7 +212,7 @@ def returned(host, gc):
         if session.has_state(host, "Profile"):
             host.cmd({"cmd": "profile_ok"})
             return None
-        return RB.dialog(host).get("backVisible") or None
+        return session.everybody_is_back(host) or None
     host.wait_for("RESUME on the host", resume, timeout=60)
     host.ok({"cmd": "coop_dialog_back"})
     for m in (host, gc):

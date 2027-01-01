@@ -162,6 +162,10 @@ class CoopState : public State
 	std::vector<std::string> waitedPlayers() const;
 	/// TEST-ONLY: the names every window takes instead, to check that a longer list fits. Empty in a game.
 	static std::vector<std::string> harnessWaitedPlayers;
+	/// TEST-ONLY: the host's wait for the players has ended by itself. The next one clears it, and a test that has read it.
+	static bool wentOnByItself;
+	/// TEST-ONLY: the host's wait for the players does not end yet, so that a test can look at the machines that wait.
+	static bool harnessKeepsWaiting;
 	/// The base-wait dialog of a host that plays the aliens on one world: it places no base of its own, so it uses
 	/// the words of the player wait.
 	bool alienHostBaseWait() const;
@@ -175,6 +179,8 @@ class CoopState : public State
 	CoopState *resumeHoldBelow() const;
 	/// A client leaves the game for the main menu and tells the host.
 	void leaveTheHost();
+	/// HOST: releases every other player from the hold.
+	void letTheGameGoOn();
 	/// The text of the resume hold, in a window that is high enough for it.
 	void setHoldTitle(const std::string &title);
 	/// Is the thing this host-wait dialog waits for satisfied right now?

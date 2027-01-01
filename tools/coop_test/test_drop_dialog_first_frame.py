@@ -275,13 +275,13 @@ def row_rejoin_drop(x, results, walls, extra):
             r.client = cl
             try:
                 cl.spawn(); cl.connect()
+                session.keep_waiting(h)
                 cl.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": KEY, "player": "ClientPlayer"})
                 cy["68 s"] = wait("the rejoiner's 68", lambda: dlg(cl).get("code") == 68, HOLD_S)
                 cy["ack s"] = wait("the host's resumeAck true", lambda: coop(h).get("resumeAck") is True, READY_S)
                 if "Profile" in stack(h):
                     cy["profile_ok"] = q(h, {"cmd": "profile_ok"}).get("ok")
-                cy["ready s"] = wait("the host's 62 ready", lambda: (lambda d: d.get("code") == 62 and d.get("backVisible") is True
-                                                                       and d.get("title") == READY)(dlg(h)), READY_S)
+                cy["ready s"] = wait("the host's 62 ready", lambda: session.everybody_is_back(h), READY_S)
                 cy["host dialog ready"], cy["host stack ready"] = dlg(h), stack(h)
             except Exception as e:
                 cy["stop"] = short(e, 300)

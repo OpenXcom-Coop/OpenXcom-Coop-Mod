@@ -56,7 +56,7 @@ def resume(p):
     for gc in p.all:
         top = session.top_state(gc)
         if top == "Profile":
-            gc.cmd({"cmd": "profile_ok"})
+            gc.cmd({"cmd": "profile_ok", "top": True})
         elif top == "CoopReportState":
             gc.cmd({"cmd": "click_widget", "match": "DON'T SEND"})
     if "RESUME" in L.window(p.host).get("buttons", []):

@@ -539,8 +539,8 @@ class Party:
             gc, found = self.seat(n), {}
             if gc.cmd({"cmd": "event_state"}).get("desyncSeen"):
                 found["battle"] = True
-            stats = gc.cmd({"cmd": "shared_resync_stats"})
-            found.update({k: v for k, v in stats.items() if k in ("detected", "resyncsPosted", "resyncsCompleted") and v})
+            stats = gc.cmd({"cmd": "shared_resync_stats"})     # the campaign's world: asked for by a client, served by the host
+            found.update({"world " + k: stats[k] for k in ("requests", "gaveUp") if stats.get(k)})
             if found:
                 out[n] = found
         return out
@@ -551,6 +551,10 @@ class Party:
         new = {n: v for n, v in now.items() if v != self._reports.get(n)}
         self._reports = now
         assert not new, "%s: differences or repairs: %s" % (tag or self.tag, new)
+
+    def repair_was_wanted(self):
+        """A test that made a world differ on purpose calls this after the repair: finish() does not count it."""
+        self.each({"cmd": "shared_reset_resync_stats"})
 
     def in_battle(self):
         return bool(self.host.cmd({"cmd": "battle_state"}).get("inBattle"))

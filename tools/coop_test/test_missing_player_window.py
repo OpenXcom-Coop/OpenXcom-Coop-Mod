@@ -13,7 +13,7 @@ campaign, one with a custom battle.
   question      Disconnect asks first. NO goes back to the window. Carl comes back while the question is open: both close.
   leaves        the client presses Disconnect and YES while Carl is missing. The host's window names both.
   returns       the client comes back, Carl does not: the host's window names Carl alone and has no RESUME, the client's
-                window names Carl. Carl comes back: RESUME is there, and the client waits for the host.
+                window names Carl. Carl comes back: the game goes on by itself on both.
   host_leaves   the host's game ends while the window is open: the client reads that the connection is lost.
   walk          battle: Carl leaves while a soldier of the host walks. The window waits until the client has shown the walk.
   left          battle: a player who left with Disconnect "has left the battle".
@@ -123,9 +123,8 @@ def globe():
         reads("returns-host_waits_for_the_other", host, "Waiting for Carl to reconnect", buttons=("SAVE & QUIT", "ABANDON GAME"))
         reads("returns-client_reads_it_too", client, "Waiting for Carl to reconnect", buttons=())
         row(host, "Carl", "playing")
-        reads("returns-resume_is_there", host, "All players connected", buttons=("RESUME",))
         reads("returns-client_waits_for_the_host", client, "Waiting for host to resume the game", buttons=())
-        D.real_click(host, "RESUME")
+        D.goes_on(host)
         cell("returns-goes_on", wait(lambda: D.stk(host) == D.stk(client) == [GLOBE], 15.0),
              {"host": D.stk(host), "client": D.stk(client), "t68": rec["t68"]})
 

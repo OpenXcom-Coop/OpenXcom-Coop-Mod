@@ -630,8 +630,8 @@ def leave_to_menu(host, client, rec):
 def rejoin_and_resume(host, ctx, tag, rec):
     """The rejoin of test_skirmish_rejoin_battle.py's scenario_rejoin_and_resume: the player comes back in a fresh
     process (NEW BATTLE > COOP > browser > join) and holds the running battle on COOP_DLG_CLIENT_RESUME_HOLD; the
-    host's pause dialog offers RESUME (the join's Profile popup cleared as it appears); the host presses RESUME
-    (coop_dialog_back); the rejoiner's hold and the host's dialog close. Returns the rejoiner (a new GameClient,
+    host's pause dialog is over (session.keep_waiting holds it until here) and is let go: the rejoiner's hold and the host's
+    dialog close. Returns the rejoiner (a new GameClient,
     registered in ctx['clients'] for the boot's shutdown). Fills rec; rec['resumed'] is True when every step
     happened within its bound."""
     gc = GameClient(f"client-{tag}", None, make_user_dir(f"prebattle_equip_rejoin_{tag}"))
@@ -639,6 +639,7 @@ def rejoin_and_resume(host, ctx, tag, rec):
     gc.spawn()
     gc.connect()
     t = time.time()
+    session.keep_waiting(host)
     rejoin_skirmish(gc, ctx["port"], CLIENT_PLAYER)
     g1, d1 = wait_until(lambda: in_battle_save(gc), REJOIN_WAIT_S, 0.25)
     h = dialog(gc)
@@ -649,7 +650,7 @@ def rejoin_and_resume(host, ctx, tag, rec):
         if session.has_state(host, "Profile"):
             host.cmd({"cmd": "profile_ok"})
             return None
-        return dialog(host).get("backVisible") or None
+        return session.everybody_is_back(host) or None
 
     g2, d2 = wait_until(resume_offered, RESUME_OFFER_WAIT_S, 0.2) if g1 else (None, None)
     hd = dialog(host)
@@ -658,7 +659,7 @@ def rejoin_and_resume(host, ctx, tag, rec):
                 "hostBeforeResume": dump(host)})
     g3 = None
     if g2:
-        r = host.cmd({"cmd": "coop_dialog_back"})
+        r = session.press_back_when_shown(host, "everybody is back", codes=(62,))
         rec["resume"] = {k: r.get(k) for k in ("ok", "error")}
         g3, d3 = wait_until(lambda: not dialog(gc).get("present") and not dialog(host).get("present"),
                             RELEASE_WAIT_S, 0.05)
