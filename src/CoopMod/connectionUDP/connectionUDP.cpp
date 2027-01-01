@@ -362,6 +362,12 @@ void connectionUDP::serializeHeader(const WireHeader& h, unsigned char* out) con
     out[o++] = 0;
 }
 
+bool connectionUDP::looksForSession(const unsigned char* data, size_t len, uint64_t sessionId)
+{
+    return len >= kHeaderSize && readBE32(data) == kMagic && readBE16(data + 4) == kVersion
+        && (readBE16(data + 6) & F_PUNCH) != 0 && readBE64(data + 8) == sessionId;
+}
+
 bool connectionUDP::parseHeader(const unsigned char* data, size_t len, WireHeader& h) const
 {
     if (len < kHeaderSize)
