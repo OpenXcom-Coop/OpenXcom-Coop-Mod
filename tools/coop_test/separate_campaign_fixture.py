@@ -72,6 +72,7 @@ def assert_same_world(host, client, label, timeout=45):
     while time.time() < deadline:
         h, c = canonical_world(host), canonical_world(client)
         if h == c:
+            shared_fixture.assert_missions(host, label)
             print(f"PASS {label}: full host/client world is identical")
             return h
         time.sleep(0.5)
