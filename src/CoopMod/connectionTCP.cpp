@@ -42614,7 +42614,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			&& CoopPlayers::player(CoopNet::sender()).side != CoopPlayers::player(0).side;
 		if (_chatMenu && !forOthers)
 		{
-			_chatMenu->addMessage(msg_time, msg_player, msg_text);
+			_chatMenu->addMessage(msg_time, msg_player, msg_text, obj.get("seat", -1).asInt());
 		}
 	}
 

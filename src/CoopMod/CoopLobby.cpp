@@ -283,8 +283,11 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 	if (event.seat < 0 || event.seat >= COOP_MAX_SEATS)
 		return;
 	const bool host = connectionTCP::getServerOwner();
+	ChatMenu *chat = game->getCoopMod()->getChatMenu();
 	if (event.kind == CoopPlayerEvent::Moved)
 	{
+		if (chat)
+			chat->changeSeat(event.from, event.seat);
 		if (g_ready.has(event.from))
 			g_ready.add(event.seat);
 		else
@@ -300,6 +303,8 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 		g_ready.remove(event.seat);
 		if (event.seat > 0)
 			g_worth[event.seat] = Worth();
+		if (chat && event.kind == CoopPlayerEvent::Left && CoopPlayers::name(event.seat) != g_names[event.seat])
+			chat->changeSeat(event.seat, -1); // the place is not kept for that player
 		if (event.kind == CoopPlayerEvent::Joined)
 		{
 			g_names[event.seat] = CoopPlayers::name(event.seat);

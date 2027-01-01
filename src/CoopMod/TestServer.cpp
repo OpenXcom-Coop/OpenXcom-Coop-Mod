@@ -16521,9 +16521,10 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 		resp["ok"] = true;
 		return true;
 	}
-	if (cmd == "chat_say" || cmd == "chat_lines")
+	if (cmd == "chat_say" || cmd == "chat_lines" || cmd == "chat_open")
 	{
-		// chat_say {text}: this player's line, as after RETURN in the chat window. Both answer with the lines of this machine.
+		// chat_say {text}: this player's line, as after RETURN in the chat window. chat_open {on}: the window. All answer with
+		// the lines of this machine and with the place of each line in the open window ("drawn").
 		ChatMenu* chat = _game->getCoopMod()->getChatMenu();
 		if (!chat)
 		{
@@ -16532,12 +16533,22 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 		}
 		if (cmd == "chat_say")
 			chat->say(req["text"].asString());
+		if (cmd == "chat_open")
+			chat->setActive(req.get("on", true).asBool());
+		for (const auto& drawn : chat->getDrawnLines())
+		{
+			Json::Value line;
+			line["y"] = drawn.first;
+			line["h"] = drawn.second;
+			resp["drawn"].append(line);
+		}
 		resp["lines"] = Json::arrayValue;
 		for (const ChatMessage& line : chat->getMessages())
 		{
 			Json::Value shown;
 			shown["player"] = line.player;
 			shown["text"] = line.text;
+			shown["seat"] = line.seat; // -1 = the game itself
 			resp["lines"].append(shown);
 		}
 		resp["ok"] = true;
