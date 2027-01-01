@@ -38,6 +38,8 @@ import test_rejoin_globe_screens as RG  # noqa: E402
 import test_seat_pacing as SP  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 
+SILENT_SKIP = "writes a third and a fourth player into the game itself"
+
 GLOBE_KEY, BATTLE_KEY = "48651", "48652"
 WAIT, GLOBE = "CoopState", "GeoscapeState"
 QUIET_S = 2.5           # how long nothing may open

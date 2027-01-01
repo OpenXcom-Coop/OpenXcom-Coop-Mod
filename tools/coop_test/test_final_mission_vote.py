@@ -27,6 +27,8 @@ import separate_campaign_fixture  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
+SILENT_SKIP = "the vote about the final mission needs the YES of every player"
+
 MISSION = "STR_MARS_CYDONIA_LANDING"
 QUIET_S = 2.0       # how long "no battle" is watched
 results = {}

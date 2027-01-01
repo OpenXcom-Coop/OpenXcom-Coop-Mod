@@ -88,6 +88,7 @@ from test_seat_pacing import tab_select, real_click_walk
 import test_delta_core as dc
 
 SILENT_NO_COMPARE = "makes one copy of the battle wrong on purpose and leaves it wrong"
+SILENT_SKIP = {"4 players": "needs two soldiers of the host in one craft"}
 
 # ----- the map: default NEW BATTLE mission (STR_UFO_GROUND_ASSAULT, small
 # scout, farmland), craft STR_LIGHTNING -----

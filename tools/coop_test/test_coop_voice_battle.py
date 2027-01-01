@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
-SILENT_SKIP = {2: "needs three soldiers of the client on the craft, and the last of three players has only two there"}
+SILENT_SKIP = {2: "needs three soldiers of the client on the craft", "4 players": "needs three soldiers of the client on the craft"}
 
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Voice_Test")
 PORTS = (49698, 49699, 49018)                     # host test port, client test port, lobby

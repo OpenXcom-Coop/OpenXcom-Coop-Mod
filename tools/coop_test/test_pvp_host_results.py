@@ -33,6 +33,8 @@ import geo  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = {2: "the alien player's game reads the research of the first X-COM player, here a silent one"}
+
 PORTS, KEY = (49820, 49821), "48552"
 BASE = "XcomBase"
 # Coop_ProdFx_Test also holds back the first UFOs, whose windows would stop the clock.

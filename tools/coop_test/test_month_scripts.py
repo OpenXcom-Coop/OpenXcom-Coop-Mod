@@ -34,6 +34,8 @@ import session  # noqa: E402
 import separate_campaign_fixture  # noqa: E402
 from harness import GameClient, LAND_LAT, LAND_LON, make_user_dir  # noqa: E402
 
+SILENT_SKIP = "a script runs for one of the players who fulfil it, and that can be a silent one"
+
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_MonthScripts_Test")
 PORTS = (49898, 49899, 47898)
 PRE = "STR_MONTHSCR_"

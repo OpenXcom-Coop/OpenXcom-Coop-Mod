@@ -52,6 +52,8 @@ import pvp_fixture as PF  # noqa: E402
 import pvp_party as PP  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "writes a third and a fourth player into the game itself"
+
 LAYOUTS = {"two_xcom": ("host", "53465", 3), "one_xcom": ("client", "53467", 2)}     # alien player, lobby key, game mode
 PLAYERS = ["HostPlayer", "ClientPlayer", "Player3"]
 THIRD, CLIENT = PLAYERS[2], PLAYERS[1]

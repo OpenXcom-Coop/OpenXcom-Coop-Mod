@@ -159,7 +159,9 @@ def step(p, seat, wait_s=3):
                 p.host.wait_for("the step", lambda: arrived(p, uid, dest) or None, timeout=wait_s)
             except (AssertionError, TimeoutError):      # a wall between the two tiles: no walk is sent, or none starts
                 p.wait_battle_idle()
-                continue
+                if pos(p.host, uid) == here:
+                    continue
+                dest = pos(p.host, uid)             # a long way round, at the ramp of a craft: it has walked all the same
             p.assert_battles_equal(f"after the step of seat {seat}")
             return uid, dest
     return None

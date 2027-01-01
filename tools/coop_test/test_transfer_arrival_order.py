@@ -37,6 +37,8 @@ import separate_campaign_fixture  # noqa: E402
 import shared_fixture  # noqa: E402
 from harness import LAND_LAT, LAND_LON  # noqa: E402
 
+SILENT_SKIP = {"4 players": "needs three soldiers of the host in one base"}
+
 BOOT_SEPARATE = ("xferorder_sep", (49373, 49374, 47343))
 BOOT_SHARED = ("xferorder", (49375, 49376, 47344))
 SOLDIER, INT = "STR_SOLDIER", "STR_INTERCEPTOR"

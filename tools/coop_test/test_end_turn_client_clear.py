@@ -44,6 +44,8 @@ from test_turn_mode import set_mode, TRADITIONAL, PARALLEL
 from test_end_turn_unit_out import (FixtureMiss, short, snap, pc, until, until_by, press, kill_seat, premise,
                                        tally_is, log_tail, MISSION, TEXT1)
 
+SILENT_SKIP = {"4 players": "counts the END TURN messages of two players"}
+
 # Measured on six boots, equal on both machines: both phase counters +1 0.15-0.25 s after the commit; both machines
 # parked on NextTurnState, side 1, for at least 6 s. A client that does not clear keeps showing client_pressed
 # "END TURN 2/2" armed True, client_unit_out "END TURN 1/1" armed False, traditional_last_pass "END TURN 1/1"
