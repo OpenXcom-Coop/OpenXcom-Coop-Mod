@@ -1152,7 +1152,7 @@ void BattlescapeState::mapClick(Action *action)
 	// right-click aborts walking state
 	if (_game->isRightClick(action))
 	{
-		// coop: with three or more players it ends the host's own aiming, not the walk of another player
+		// coop: it ends the host's own aiming, not the walk of another player
 		if (_battleGame->cancelCurrentAction(CoopArbiter::otherOrderRuns()))
 		{
 			return;

@@ -1613,7 +1613,8 @@ int Craft::getSpaceAvailable() const
 	
 	// check if not pvp. A campaign that is still "Separate" here is a PvP one (see above), whatever the session's mode says.
 	// A custom battle: the places are dealt to the players in turn, the host first. This machine's craft holds only its own player's crew.
-	if (!connectionTCP::isSeparateCampaignStatic() && connectionTCP::getCoopGamemode() != 2 && connectionTCP::getCoopGamemode() != 3 && connectionTCP::getCoopStatic() == true)
+	// The first craft of a new campaign is filled as in a game alone, and trimInitialCraftCrews() leaves its owner's share aboard.
+	if (!connectionTCP::_coopCampaign && !connectionTCP::isSeparateCampaignStatic() && connectionTCP::getCoopGamemode() != 2 && connectionTCP::getCoopGamemode() != 3 && connectionTCP::getCoopStatic() == true)
 	{
 		return CraftSeats::share(getMaxUnitsClamped(), CraftSeats::sharers(), 0, connectionTCP::localSeat()) - getSpaceUsed();
 	}

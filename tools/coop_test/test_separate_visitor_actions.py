@@ -74,6 +74,8 @@ import geo
 import separate_campaign_fixture as fixture
 from separate_campaign_fixture import soldiers_at
 
+SILENT_NO_COMPARE = "its last row moves the host's clock to the end of the month by hand, so goods on their way differ"
+
 RIFLE = "STR_RIFLE"
 LIVE_ALIEN = "STR_SECTOID_SOLDIER"
 ARMOR = "STR_PERSONAL_ARMOR_UC"
@@ -961,7 +963,7 @@ def row_strip(host, client):
     for gc in (host, client):
         r = gc.ok({"cmd": "add_base", "name": "HostLate", "lon": 2.9, "lat": 0.5,
                    "coopbaseid": 71100, "ownerPlayerName": "HostPlayer"})
-    assert r["baseCount"] == 10, r
+    assert r["baseCount"] == 10 + len(fixture.silent_players()), r
     host.ok({"cmd": "open_screen", "screen": "basescape", "base": "HostBase"})
     menu = host.ok({"cmd": "basescape_menu_state"})
     slot = menu["miniDisplaySlots"].get("HostLate", -1)

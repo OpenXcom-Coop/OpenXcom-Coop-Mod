@@ -47,7 +47,8 @@ namespace CoopLobby
 /// Is this session still before its start, so that READY counts?
 bool beforeStart(Game *game);
 
-/// What the player in @a seat owns, for the DETAILS line of the lobby. Empty until the host has said it.
+/// What the player in @a seat owns, for the DETAILS line of the lobby. Empty until the host has said it. An alien player
+/// of a campaign reads the balance that its other screens show, and nothing about bases and crafts.
 std::string worthText(int seat);
 
 /// Has the player in @a seat pressed READY?
@@ -60,8 +61,11 @@ std::string notReadyNames(Game *game);
 bool nameMissing(Game *game);
 /// The name this player typed in the server list, in this game or an earlier one. "" = none yet.
 std::string savedName();
-/// HOST: who has left the lobby while other players stay, as one text, for the window about it.
-std::string leftNames(Game *game);
+/// The name this machine hosts the loaded world under: a Custom Battle of more than two players belongs to the players in its
+/// save, and the first one is its host. Else the name this player typed.
+std::string hostName(Game *game);
+/// HOST: the text of the window about the players who have left the lobby while others stay.
+std::string leftText(Game *game);
 /// HOST: a Custom Battle that one player began alone is hosted to go on with others, and its soldiers are still all the
 /// host's.
 bool soloBattle(Game *game);

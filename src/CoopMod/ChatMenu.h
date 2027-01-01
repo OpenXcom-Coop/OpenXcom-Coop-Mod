@@ -61,8 +61,8 @@ class ChatMenu
 	const std::vector<ChatMessage>& getMessages() const;
 	// coop: top and height of every line in the open window, as drawn last (the chat_lines probe)
 	const std::vector<std::pair<int, int> >& getDrawnLines() const { return _drawn; }
-	// coop: this player says it: a line here and a message to the other players
-	void say(const std::string& text);
+	// coop: this player says it: a line here and a message to the other players, or to those of its side only
+	void say(const std::string& text, bool toSide);
 	// coop: a local system line (the synced-option change), stamped with this machine's time
 	void addSystemMessage(const std::string& player, const std::string& text);
 
@@ -75,6 +75,7 @@ class ChatMenu
 	Uint32 pingSentTime = 0;
 	std::string inputText;
 	bool _toAll = false; // coop: the switch, for a game with sides
+	bool _lineToSide = false; // coop: the line that is being written is for the own side, also when the last ally leaves
 	OpenXcom::Font* _font;
 	OpenXcom::Game* _game;
 	/// Where the next letter goes.

@@ -376,6 +376,8 @@ def scenario(tag, ports, mod, order):
         event_without_a_base(host, client, second)
         print(f"PASS {tag}: after an event only {second}'s owner is asked to make room there")
 
+        if fixture.silent_players():
+            return      # they still have bases, so the campaign does not end
         how = lose_last_base(host, client, second)
         print(f"PASS {tag}: {second} lost; no base left ends the campaign on both, the client's ending after its OK "
               f"on the message ({how})")

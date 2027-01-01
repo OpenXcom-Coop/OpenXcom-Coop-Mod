@@ -55,7 +55,7 @@ NOT_MIRRORED = re.compile(
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
     r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
-    r"craft_error_messages|craft_assign|shared_cmd|pvp_funds_shown|buy$)"
+    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown|buy$)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
@@ -67,17 +67,18 @@ SEAT_FIELDS = frozenset((
     "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
-SEAT_LISTS = frozenset(("ready", "recvSeats", "soldierOwners", "vehicleOwners", "viewers"))
+SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
-PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
+PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected", "shownSeats"))
+ENDS = ("DebriefingState", "SlideshowState", "CutsceneState", "StatisticsState")     # after the last battle
 BASE_PLACES = ("base", "baseId", "toBaseId")
 BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
-DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
+DEFAULT_SEAT_1 = ("get_coop", "lobby_state", "newbattle_seat_soldier")      # these commands mean the client when they name no seat
 
 
 def renamed(value, field=None):
@@ -85,6 +86,8 @@ def renamed(value, field=None):
     if isinstance(value, dict):
         # the owner of an item in a battle is a unit, not a player
         unit_owner = "slot" in value and "owner" in value
+        if field == "vehicleSeats":     # how many vehicles of one kind each player has, the host's first
+            return {k: [(v + [0] * 4)[SWAP.get(seat, seat)] for seat in range(2)] for k, v in value.items()}
         if field in SEATS_BY_ROW:
             return {k: {str(renamed(int(s), "seat")): n for s, n in v.items()} if isinstance(v, dict) else renamed(v, "seat")
                     for k, v in value.items()}
@@ -259,7 +262,7 @@ class Autopilot:
             # its answer: one YES of the others lands the craft all the same, and it goes home when all have said NO
             if gc._cmd({"cmd": "decline_landing"}).get("ok"):
                 what = "NO to a landing"
-        elif top == "DebriefingState" and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
+        elif top in ENDS and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
             return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})
