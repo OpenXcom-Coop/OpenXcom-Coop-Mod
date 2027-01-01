@@ -1,16 +1,16 @@
-"""Everybody fights: custom battles of four players by random moves, one after the other, each with an end.
+"""Everybody fights: custom battles of three or four players by random moves, one after the other, each with an end.
 
 Not a test of the ordinary run: started by hand, like everybody_plays.py, whose players press the same things here.
 
   battle   the next one of the list below, with a seed of its own: everybody at the same time and one after the other, all
            together against the computer and in teams. Its mission, map, units and presses come from the seed
-  round    everybody presses at random, then all four copies of the battle are equal, whoever has the turn ends it, and they
+  round    everybody presses at random, then all copies of the battle are equal, whoever has the turn ends it, and they
            are equal again. Nobody asked for a repair
   away     with --away 30 in 30 of 100 rounds a player who is not the host leaves, or its game is killed, and comes back
   end      after the last round the other side falls and the battle is over, unless the players ended it themselves. Everybody
            gets the page after the battle with the same numbers, closes it and is at the main menu
 
-Run:  python tools/coop_test/everybody_fights.py [--battles 10] [--rounds 6] [--presses 25] [--seed N] [--only SPLIT/TURNS]
+Run:  python tools/coop_test/everybody_fights.py [--players 4] [--battles 10] [--rounds 6] [--presses 25] [--seed N] [--only SPLIT/TURNS]
       [--away 30]
       --only "XXAA/traditional" = that kind of battle alone. X plays X-COM, A the aliens, the host is the first one.
 Exit 0 = every battle ended with equal copies, 1 = a difference, a crash or a game that stands still.
@@ -30,7 +30,7 @@ import session  # noqa: E402
 from session import battle_state, event_state  # noqa: E402
 
 GAMES = 4
-KINDS = [(split, turns) for split in ("XXXX", "XXAA", "XXXA", "AXXA", "AAAA") for turns in ("parallel", "traditional")]
+SPLITS = {3: ("XXX", "XXA", "XAA", "AXX", "AAA"), 4: ("XXXX", "XXAA", "XXXA", "AXXA", "AAAA")}
 MISSIONS = ("STR_TERROR_MISSION", "STR_MEDIUM_SCOUT", "STR_LARGE_SCOUT", "STR_ABDUCTOR", "STR_TERROR_SHIP", "STR_SUPPLY_SHIP")
 PLAYER, ALIEN = 0, 1
 PAGE = "DebriefingState"
@@ -335,7 +335,7 @@ def battle(args, n, split, turns):
     mission = chance.choice(MISSIONS)
     print("----- battle %d: seed %d, %s, %s, %s" % (n + 1, args.seed, split, turns, mission), flush=True)
     started = time.monotonic()
-    with party.Party("fights", players=GAMES, options={"battleAutoEnd": False, "CoopTurnMode": turns}) as p:
+    with party.Party("fights", players=len(split), options={"battleAutoEnd": False, "CoopTurnMode": turns}) as p:
         with open(os.path.join(p.dir(0), "presses.txt"), "w", encoding="utf-8") as out:
             def write(line):
                 out.write(line + "\n")
@@ -372,14 +372,15 @@ def battle(args, n, split, turns):
                     differences(p)
                 return False
     back = ", %d times somebody left and came back" % run.away if args.away else ""
-    print('equal, %d rounds, "%s", %.0f s%s. %d orders of players 2 to 4: %s. %d events' % (
-        number, title, time.monotonic() - started, back, orders[0],
+    print('equal, %d rounds, "%s", %.0f s%s. %d orders of players 2 to %d: %s. %d events' % (
+        number, title, time.monotonic() - started, back, orders[0], len(split),
         ", ".join("%s %d" % o for o in sorted(orders[1].items())), orders[2]), flush=True)
     return True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
+    parser.add_argument("--players", type=int, choices=sorted(SPLITS), default=GAMES)
     parser.add_argument("--battles", type=int, default=10)
     parser.add_argument("--rounds", type=int, default=6, help="one turn of a side, or of one player when they play one after the other")
     parser.add_argument("--presses", type=int, default=25, help="of each player in a round")
@@ -389,7 +390,8 @@ def main():
     parser.add_argument("--go-on", action="store_true", help="play the others too when a battle has failed")
     args = parser.parse_args()
     args.mode, args.first = "battle", args.seed or random.SystemRandom().randrange(1, 1000000)
-    kinds = [tuple(args.only.split("/"))] if args.only else KINDS
+    kinds = [tuple(args.only.split("/"))] if args.only else [
+        (split, turns) for split in SPLITS[args.players] for turns in ("parallel", "traditional")]
     bad = []
     for n in range(args.battles):
         split, turns = kinds[n % len(kinds)]
