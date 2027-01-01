@@ -1,4 +1,4 @@
-"""bad_line.py: a party in a public room whose players all have a bad line of their own: delay, loss, little speed, cuts.
+"""bad_line.py: a party in a public room whose players all have a bad line of their own: delay, loss, cuts.
 
 The lines are in room_service_stub.py (Line) and hold for the direct way and for the relay. Every guest has one, and the
 host has one that all its guests share, as at home.
@@ -14,6 +14,7 @@ host has one that all its guests share, as at home.
 import contextlib
 import os
 import random
+import sys
 import threading
 import time
 
@@ -24,8 +25,9 @@ import geo
 import party
 import session
 
-GUEST = dict(delay_s=0.12, loss=0.04, jitter_s=0.04, bytes_per_s=60000)
-HOST = dict(delay_s=0.03, loss=0.01, jitter_s=0.01, bytes_per_s=100000)
+# fast enough that a test does not spend its time on sending battles, test_party_slow_line.py has a line with little speed
+GUEST = dict(delay_s=0.12, loss=0.04, jitter_s=0.04, bytes_per_s=150000)
+HOST = dict(delay_s=0.03, loss=0.01, jitter_s=0.01, bytes_per_s=300000)
 SERVICE_S = 0.24        # every answer of the room service takes this long
 LOST_S = 40             # a player whose line is cut is given up after 15 seconds
 OVER = ("lost", "losed", "could not", "ended")
@@ -109,14 +111,13 @@ class BadLineParty(RoomParty):
             self.line(n).cut = False
         return self.home(n)
 
-    def host_out(self, seconds=20):
-        """The host's own line is down, and nobody reaches the service. Returns what each guest reads."""
+    def host_out(self):
+        """The host's own line is down until every guest is lost, and nobody reaches the service. Returns what each guest
+        reads."""
         guests = range(1, self.players)
-        t0 = time.monotonic()
         self.line(0).cut, self.stub.lose = True, lambda name, n: "request"
         try:
             self.missed(guests)
-            time.sleep(max(0.0, seconds - (time.monotonic() - t0)))
         finally:
             self.line(0).cut, self.stub.lose = False, lambda name, n: None
         return [self.home(n) for n in guests]
@@ -155,6 +156,23 @@ class BadLineParty(RoomParty):
                 h.cmd({"cmd": "coop_dialog_back"})
             return session.top_state(h) in screens or None
         h.wait_for("the host goes on", goes_on, timeout=90, interval=0.3)
+
+
+def run_rows(c, p, always, more, equal):
+    """Runs the rows in `always`, and with --long on the command line all of `more` too, in the order of `more`. After each
+    one equal(p, name) compares the copies. Ends at the first row that fails, the later ones build on it."""
+    for row in more if "--long" in sys.argv[1:] else always:
+        name, t0, wrong = row.__name__[4:], time.time(), len(c.wrong)
+
+        def run():
+            row(p, c)
+            equal(p, name)
+            p.assert_no_desync(name)
+        c.step(name, run)
+        print("%s %s (%.1f s)" % ("PASS" if len(c.wrong) == wrong else "FAIL", name, time.time() - t0), flush=True)
+        if len(c.wrong) != wrong:
+            print(p.describe(), flush=True)
+            return
 
 
 @contextlib.contextmanager

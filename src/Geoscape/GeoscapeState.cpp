@@ -2270,6 +2270,17 @@ std::vector<CoopClockRule::Player> GeoscapeState::coopClockPlayers() const
 }
 
 /**
+ * HOST: a craft's window went to its owner on another machine. As with a window of the host's own, the running step
+ * of the clock ends here, and no other step follows before the owner has the window (co-op).
+ */
+void GeoscapeState::craftWindowSent()
+{
+	_pause = true;
+	_craftWindowWait = true;
+	_craftWindowAt = SDL_GetTicks();
+}
+
+/**
  * Advances the game timer according to
  * the timer speed set, and calls the respective
  * triggers. The timer always advances in "5 secs"
@@ -2338,6 +2349,17 @@ void GeoscapeState::timeAdvance()
 		// screens stop it by themselves: its geoscape does not think under them. For the others the host goes by their
 		// messages.
 		timeSpan = CoopClockRule::step(getTimeSpeedIndex(), coopClockPlayers());
+
+		// The window of a craft is on its way to the owner: the clock waits until it is open there.
+		if (timeSpan == 0)
+			_craftWindowWait = false;
+		else if (_craftWindowWait)
+		{
+			if (SDL_GetTicks() - _craftWindowAt < CRAFT_WINDOW_WAIT_MS)
+				timeSpan = 0;
+			else
+				_craftWindowWait = false;
+		}
 
 		// coop: a client whose own world walks the host's ticks (no campaign client) runs the ticks the HOST stepped - each once,
 		// in order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.
@@ -2768,7 +2790,14 @@ void GeoscapeState::time5Seconds()
 							w->setLatitude(u->getLatitude());
 							w->setId(u->getId());
 							xcraft->setDestination(0);
-							popup(new GeoscapeCraftState(xcraft, _globe, w, false));
+							if (SeparateEcon::ownsCraft(_game, xcraft))
+								popup(new GeoscapeCraftState(xcraft, _globe, w, false));
+							else // coop: Separate asks the craft's owner, on the owner's machine
+							{
+								SharedEcon::hostAskLostUfoCraft(_game, xcraft, w);
+								delete w;
+								craftWindowSent();
+							}
 						}
 					}
 					if (u->getStatus() == Ufo::LANDED && xcraft->isInDogfight())
@@ -2970,7 +2999,11 @@ void GeoscapeState::time5Seconds()
 					// marker (Bug: the "reached destination" alert and marker cleanup never
 					// reached the clients). Redirect rides the existing craft_order lane.
 					if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _game->getCoopMod()->getServerOwner())
+					{
 						SharedEcon::hostPatrolPrompt(_game, xcraft);
+						if (!xcraft->getIsAutoPatrolling() && !SeparateEcon::ownsCraft(_game, xcraft))
+							craftWindowSent();
+					}
 					xcraft->setDestination(0);
 				}
 				else if (m != 0)
@@ -3156,6 +3189,8 @@ void GeoscapeState::time10Minutes()
 						// below reaches a client owner); Shared shows it on every machine.
 						if (SeparateEcon::ownsCraft(_game, xcraft))
 							popup(new LowFuelState(xcraft, this));
+						else
+							craftWindowSent(); // coop
 						SharedEcon::hostAlert(_game, "LowFuelState", "", nullptr, xcraft->getId(), {}, {}, false,
 							Json::Value(), Json::Value(), xcraft->getRules()->getType()); // coop: id + type name the craft
 					}
@@ -6410,8 +6445,8 @@ void GeoscapeState::clientCraftReachedWaypoint(Craft* craft)
 	Waypoint* wp = dynamic_cast<Waypoint*>(dest);
 	// Pop the same alert the host shows. Its ctor reads the destination name, so pop
 	// BEFORE clearing _dest; skip while auto-patrolling, matching the host's gate.
-	// Separate: only the craft owner is prompted.
-	if (dest && !craft->getIsAutoPatrolling() && SeparateEcon::ownsCraft(_game, craft))
+	// Separate: only the craft owner is prompted, never an alien player.
+	if (dest && !craft->getIsAutoPatrolling() && SeparateEcon::ownsCraft(_game, craft) && SeparateEcon::showsHostNotices(_game))
 		popup(new CraftPatrolState(craft, _globe));
 	craft->setDestination(0);
 	// Prune the now-orphan waypoint (its last follower just left), mirroring the host's

@@ -48,7 +48,7 @@ SCREENS = ("purchase", "sell", "research", "new_research", "manufacture", "store
 NEW_BASES = ((5.20, 0.45), (2.40, 0.55), (0.35, -0.85), (-1.70, -0.70), (1.20, -1.00), (3.60, -0.80), (0.20, -0.20),
              (5.00, -0.90), (2.00, -0.90), (0.45, 0.10))
 UFOS = ("STR_SMALL_SCOUT", "STR_MEDIUM_SCOUT", "STR_LARGE_SCOUT")
-STANCES = ("aggressive", "standard", "cautious", "standoff", "disengage", "minimize")
+STANCES = ("aggressive", "standard", "cautious", "standoff", "disengage", "minimize", "weaponToggle")
 RICH = 30000000
 STILL_S = 90                # this long the clock may take for the time of one round
 BATTLE = ("BriefingState", "InventoryState", "BattlescapeState", "NextTurnState", "AliensCrashState")
@@ -74,6 +74,10 @@ class Player:
 
     def top(self):
         return session.top_state(self.gc)
+
+    def in_battle(self):
+        """A battle of everybody. The equip screen of a craft holds a battle of its own, which is none."""
+        return self.gc.cmd({"cmd": "battle_state"}).get("phase") not in (None, "Idle")
 
     def world(self):
         return self.gc.cmd({"cmd": "geo_state"})
@@ -106,6 +110,12 @@ class Player:
         try:
             self.rng = random.Random("%s/%s/%s" % (self.run.seed, number, self.seat))
             self.given_up = False
+            for seat, base, x, ufo in self.run.chase:
+                if (seat == self.seat or self.run.kind == "separate") and self.to_globe() and \
+                        base in [b["name"] for _, b in self.bases(self.world())]:
+                    self.press("craft %d %s of %s after UFO %d" % (x["id"], x["type"], base, ufo),
+                               {"cmd": "craft_order", "order": "target", "craft_id": x["id"], "craft_type": x["type"],
+                                "ufo_id": ufo})
             for _ in range(orders):
                 wish = [self.rng.random() for _ in range(6)]
                 if not self.to_globe():
@@ -122,6 +132,7 @@ class Player:
                     if len(self.run.there) == len(self.run.players):
                         return      # until then this player goes on answering its windows
                 self.gc.cmd({"cmd": "geo_set_speed", "idx": fastest})
+                self.dogfight(None, 0, None, *[self.rng.random() for _ in range(3)])
                 time.sleep(0.1)
             if not self.run.stop.is_set():
                 raise AssertionError("the clock stands still or is too slow")
@@ -140,7 +151,7 @@ class Player:
             top = states[-1] if states else ""
             if top == GLOBE:
                 return True
-            if any(s in BATTLE for s in states) or self.gc.cmd({"cmd": "battle_state"}).get("inBattle"):
+            if self.in_battle():
                 self.run.stop.set()
                 return False
             self.answer(top)
@@ -277,6 +288,8 @@ class Player:
             items = sorted(base["items"])
             what["item"] = items[int(b * len(items))]
             what["count"] = 1 + int(c * base["items"][what["item"]])
+        else:
+            return
         self.press("transfer %s" % {k: v for k, v in what.items() if k != "cmd"}, what)
 
     def new_base(self, world, index, base, a, b, c):
@@ -376,8 +389,10 @@ class Player:
                                                                         "craft_id": x["id"], "craft_type": x["type"]})
 
     def dogfight(self, world, index, base, a, b, c):
+        """One button in a dogfight window, now and then: a fight lasts for many of these calls."""
         fights = self.gc.cmd({"cmd": "dogfight_state"}).get("dogfights") or []
-        if fights:
+        self.run.fights.update((f.get("craftType"), f.get("craftId"), f.get("ufoId")) for f in fights)
+        if fights and c < 0.3:
             f, stance = fights[int(a * len(fights))], STANCES[int(b * len(STANCES))]
             self.press("dogfight of craft %s: %s" % (f.get("craftId"), stance),
                        {"cmd": "dogfight_action", "action": stance, "craft_id": f.get("craftId", -1),
@@ -397,6 +412,8 @@ class Run:
         self.stop = threading.Event()
         self.there = set()          # the seats whose clock has the time of this round
         self.battles = 0
+        self.fights = set()         # the dogfights somebody has seen: craft and UFO
+        self.chase = []             # the round's fighters that go after the new UFO: (seat in Shared, base, craft, UFO)
 
     # ---- one round --------------------------------------------------------------------------------------------------
 
@@ -436,14 +453,22 @@ class Run:
             if money < RICH // 10:
                 for gc in self.p.all:
                     gc.ok({"cmd": "set_funds", "value": RICH, **({"player": name} if name else {})})
-        base = choice.choice(world["bases"])
+        base, self.chase = choice.choice(world["bases"]), []
+        fighters = {b["name"]: [x for x in b["crafts"] if "INTERCEPTOR" in x["type"] and x["status"] == "STR_READY"]
+                    for b in world["bases"]}
+        hunt = choice.random() < 0.5 and [b for b in world["bases"] if fighters[b["name"]]]
+        if hunt:
+            base = choice.choice(hunt)
         place = {"lon": base["lon"] + choice.uniform(-0.15, 0.15), "lat": base["lat"] + choice.uniform(-0.1, 0.1)}
-        if choice.random() < 0.6 and len(world["ufos"]) < 6:
-            state = choice.choice(("flying", "flying", "landed", "crashed"))
+        if hunt or choice.random() < 0.6 and len(world["ufos"]) < 6:
+            state = "flying" if hunt else choice.choice(("flying", "flying", "landed", "crashed"))
             r = h.cmd(dict({"cmd": "spawn_ufo", "type": choice.choice(UFOS), "mission": "STR_ALIEN_RESEARCH",
                             "region": "STR_EUROPE", "trajectory": "P0", "race": "STR_SECTOID", "state": state,
                             "hours": 48, "speed": 1500}, **place))
             self.write("a UFO, %s, near %s: %s" % (state, base["name"], r))
+            if hunt:
+                self.chase = [(choice.randrange(len(self.players)), base["name"], x, r["ufo_id"])
+                              for x in fighters[base["name"]][:2]]
         if choice.random() < 0.4 and len(world["missionSites"]) < 4:
             r = h.cmd(dict({"cmd": "spawn_mission_site", "mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION",
                             "race": "STR_SECTOID", "hours": 72}, **place))
@@ -458,7 +483,7 @@ class Run:
         """Everybody closes what is open until all are on the globe and nothing is under way. A battle is given up."""
         end, calm = time.monotonic() + timeout, 0
         while time.monotonic() < end:
-            if any(pl.gc.cmd({"cmd": "battle_state"}).get("inBattle") for pl in self.players):
+            if any(pl.in_battle() for pl in self.players):
                 self.battle()
                 end = time.monotonic() + timeout
             self.stop.clear()
@@ -480,6 +505,15 @@ class Run:
         self.write("a battle")
         p = self.p
         p.wait_all("everybody is in the battle", lambda gc: gc.cmd({"cmd": "battle_state"}).get("inBattle"), timeout=180)
+
+        def briefing(gc):       # the answer to an order of the globe can still lie on it
+            top = session.top_state(gc)
+            if top == "CoopState":
+                self.players[p.seat_of(gc)].answer(top)
+            return top == "BriefingState"
+        for _ in range(2):
+            p.wait_all("the briefing is on top", briefing, timeout=60)
+            time.sleep(0.3)
         p.enter_battle()
         p.assert_battles_equal("battle %d" % self.battles)
         units = session.battle_state(p.host)["units"]
@@ -520,6 +554,9 @@ class Run:
         }
         if self.kind == "separate":
             world["profiles"] = gc.ok({"cmd": "separate_profile_state"})["players"]
+            for profile in world["profiles"]:       # no list of scores yet is the same as a month without points
+                if not any(profile.get("factionScores") or []):
+                    profile.pop("factionScores", None)
         return world
 
     def compare(self, number):
@@ -562,7 +599,7 @@ class Run:
             given += pl.given
             refused += pl.refused
         print("orders: %s" % ", ".join("%s %d" % x for x in sorted(given.items())))
-        print("battles: %d" % self.battles)
+        print("battles: %d, dogfights: %d" % (self.battles, len(self.fights)))
         for reason, count in refused.most_common():
             print("  refused %4d times: %s" % (count, reason))
 

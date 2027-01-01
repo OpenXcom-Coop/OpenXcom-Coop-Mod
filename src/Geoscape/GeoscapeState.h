@@ -82,6 +82,10 @@ private:
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op
 	// client's "time" heartbeat asks the host to hold the shared clock while it is set (see think()).
 	bool _coopPopupHold = false;
+	// coop, HOST: a craft's window is on its way to the owner on another machine, and since when (craftWindowSent)
+	bool _craftWindowWait = false;
+	Uint32 _craftWindowAt = 0;
+	static constexpr Uint32 CRAFT_WINDOW_WAIT_MS = 1000;
 	// coop test-harness: where harnessClockSteps() wants the number of steps, instead of the steps themselves
 	int *_harnessClockSteps = nullptr;
 	std::string _coopAlienWorldSent;   // what the alien players were last told of their bases, and when
@@ -416,6 +420,8 @@ public:
 	void updatePeerSpeedIndicators();
 	/// What the clock rule has to know about every other player (co-op).
 	std::vector<CoopClockRule::Player> coopClockPlayers() const;
+	/// HOST: stops the clock until the owner of a craft has the window that was sent.
+	void craftWindowSent();
 	/// Tells the other player which geoscape sub-screen this player navigated to (0..5).
 	void sendCoopFocus(int screen);
 	/// Maps an event popup to the ally-marker toolbar button (0..5), or -1 to leave it yellow (busy).

@@ -9,6 +9,9 @@ One campaign Shared, one Separate with the second player's craft. Rows per campa
   window   the second player's window of the craft has no buttons for an order
   patrol   the second player's PATROL, sent as if that window were older than the reason: the craft still flies home
   free     control: without a reason the window has the buttons, and PATROL is obeyed
+One more row per campaign:
+  landed   a craft flies to a point, turns round for want of fuel and lands, all in one step of the fastest clock: it has
+           no destination any more on both machines. The second player's machine kept the point.
 
 EVIDENCE then PASS / FAIL per row; exit 0 only if every row passes, else 1.
 Run:  python tools/coop_test/test_craft_on_its_way_home.py [shared] [separate]
@@ -18,6 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import geo  # noqa: E402
 import party  # noqa: E402
 
 KIND = "STR_INTERCEPTOR"
@@ -86,6 +90,27 @@ def campaign(p, kind):
             me.ok({"cmd": "shared_stats"})))
         goal = [craft_of(gc, number)["destKind"] for gc in p.all]
         row("%s_%s_patrol" % (kind, name), answered and goal == ["base", "base"], {"answered": answered, "flies to": goal})
+
+    # the answer to the refused PATROL: an open window stops the clock
+    until(lambda: "CoopState" not in me.cmd({"cmd": "get_state"})["states"][-1] or me.cmd({"cmd": "coop_dialog_back"}) is None)
+    send(p, base, number, dest="patrol")
+    me.ok({"cmd": "craft_order", "order": "target", "craft_id": number, "craft_type": KIND, "lon": base["lon"] + 0.6,
+           "lat": base["lat"] + 0.2})
+    on_its_way = until(lambda: [craft_of(gc, number)["destKind"] for gc in p.all] == ["other", "other"])
+    p.host.ok({"cmd": "craft_force", "base": base["name"], "craft_id": number, "craft_type": KIND, "fuel": 1,
+               "lon": base["lon"] + 0.01, "lat": base["lat"]})
+
+    def home():
+        for gc in p.all:
+            geo.drain_popups(gc)
+            gc.cmd({"cmd": "geo_set_speed", "idx": 5})
+        return craft_of(p.host, number)["status"] != "STR_OUT"
+    landed = until(home, 20)
+    p.slow_clock()
+    same = until(lambda: craft_of(me, number)["destKind"] == craft_of(p.host, number)["destKind"] == "none")
+    row("%s_landed" % kind, on_its_way and landed and same,
+        {"was on its way": on_its_way, "the host": [craft_of(p.host, number)[k] for k in ("status", "destKind")],
+         "second player": [craft_of(me, number)[k] for k in ("status", "destKind")]})
 
 
 def main():

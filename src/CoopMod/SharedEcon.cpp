@@ -139,6 +139,7 @@
 #include "../Geoscape/ProductionCompleteState.h"
 // Generic SHARED alert replication (see alertApply): every informational geoscape popup
 // the host-only sim raises has to be rebuilt on the replica from ids / rule names.
+#include "../Geoscape/GeoscapeCraftState.h"
 #include "../Geoscape/UfoLostState.h"
 #include "../Geoscape/LowFuelState.h"
 #include "../Geoscape/CraftErrorState.h"
@@ -4374,7 +4375,6 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	GeoscapeState* gs = findGeoState(game);
 	if (!craft || !gs) return;
-	if (!SeparateEcon::showsHostNotices(game)) return; // the patrol prompt belongs to the craft's X-COM player
 	gs->clientCraftReachedWaypoint(craft);
 }
 
@@ -4593,6 +4593,20 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
 		// Separate: only the craft owner gets the notice.
 		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new LowFuelState(c, gs));
+	}
+	else if (cls == "GeoscapeCraftState")
+	{
+		// The UFO the craft followed is lost: the craft's owner says where it flies now. ids: the UFO, rows: its last place.
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+		const Json::Value& place = payload["rows"];
+		if (c && SeparateEcon::ownsCraft(game, c) && place.isArray() && place.size() == 2)
+		{
+			Waypoint* w = new Waypoint();
+			w->setLongitude(place[0u].asDouble());
+			w->setLatitude(place[1u].asDouble());
+			if (!payload["ids"].empty()) w->setId(payload["ids"][0u].asInt());
+			gs->popup(new GeoscapeCraftState(c, gs->getGlobe(), w, false));
+		}
 	}
 	else if (cls == "ItemsArrivingState")
 	{
@@ -8149,8 +8163,9 @@ void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest)
 	}
 	if (craft->getDestination() == target) return;
 	// The arrival at a waypoint comes as patrol_prompt, which pops the alert from the waypoint the craft
-	// still follows and then clears it: a snapshot that gets here first leaves that to it.
-	if (!target && dynamic_cast<Waypoint*>(craft->getDestination())) return;
+	// still follows and then clears it: a snapshot that gets here first leaves that to it. A craft that is not
+	// out any more (the snapshot's status is set before this) turned round on the way: no arrival comes then.
+	if (!target && craft->getStatus() == "STR_OUT" && dynamic_cast<Waypoint*>(craft->getDestination())) return;
 	craft->setDestination(target);
 	sweepOrphanWaypoints(save); // a waypoint the craft left dies here too, as on the host
 }
@@ -9104,6 +9119,16 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg,
 	submitLocalCmd(game, "alert", base ? baseIndex(game, base) : 0, p);
 }
 
+void hostAskLostUfoCraft(Game* game, const Craft* craft, const Target* lastPlace)
+{
+	if (!craft || !lastPlace) return;
+	Json::Value place(Json::arrayValue);
+	place.append(lastPlace->getLongitude());
+	place.append(lastPlace->getLatitude());
+	hostAlert(game, "GeoscapeCraftState", "", nullptr, craft->getId(), {}, { lastPlace->getId() }, false, place,
+		Json::Value(), craft->getRules()->getType());
+}
+
 void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId,
                    const std::string& craftType)
 {
@@ -9327,8 +9352,6 @@ bool firstMonthHost(Game* game)
 void noteGrantArticle(Game* game, const RuleResearch* research, const std::vector<std::string>& players)
 {
 	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game) || firstMonthHost(game))) return;
-	if (!sharedCampaignHost(game) && game->getSavedGame()->isSeparateCoopCampaign() && game->getSavedGame()->getMonthsPassed() > 0)
-		return; // several X-COM players: arc_research opens the article for the topic's player. Month zero goes with the first world
 	g_grantArticles.push_back({ !research->getLookup() ? research->getName() : research->getLookup()->getName(), players });
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
