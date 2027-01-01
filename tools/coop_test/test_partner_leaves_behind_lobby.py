@@ -170,6 +170,7 @@ def boot_separate():
             open_lobby(host)
             LW.pause_menu_leave(client)
             window("separate_abandon", host)
+            time.sleep(1.0)     # the button takes no click in the window's first moment
             session.click_widget_ready(host, "ABANDON GAME")
             seen(lambda: top(host) in ("AbandonGameState", MENU), 10.0)
             if top(host) == "AbandonGameState":

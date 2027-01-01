@@ -7,6 +7,7 @@ whose connection is silent is that player: the host lets go of the old connectio
   three    the same with three, in a battle: player 3's game is killed. Player 2 stays and loads nothing
   hangs    player 3's game stands still instead, and a new game joins under its name. The old one reads that it is out
   no_click two players in a battle: nobody presses anything, and both stand on the battlefield again. Over TCP too
+  both     players 2 and 3 come back in the same moment, and nobody presses anything
   taken    the player is there and its connection is not silent: "already in use", and nothing changes for anybody
 
 Run:  python tools/coop_test/test_back_at_once.py [row ...]
@@ -101,6 +102,21 @@ def row_no_click(r, row):
             L.battle_equal(r, "%s-%s" % (row, transport), p)
 
 
+def row_both(r, row):
+    with party.Party("at_once_both", players=GAMES, transport="udp") as p:
+        p.start_campaign("shared")
+        for n in (1, 2):
+            p.leave(n)
+        L.wait(lambda: L.states(p).get(2) == "gone" and L.window(p.host).get("code") == 62, 20.0)
+        p.host.ok({"cmd": "stall_main", "ms": 1500})    # the host reads both greetings in one go after it
+        for n in (1, 2):
+            p.rejoin(n, wait=False)
+        there = L.wait(lambda: all(session.top_state(gc) == "GeoscapeState" for gc in p.all), 25.0, 0.1)
+        time.sleep(1.5)     # no window comes after it
+        r.cell(row, there and all(session.top_state(gc) == "GeoscapeState" for gc in p.all), {p.seat_of(gc): L.stack(gc) for gc in p.all})
+        L.world_equal(r, row, p)
+
+
 def row_taken(r, row):
     with party.Party("at_once_taken", players=GAMES, transport="udp") as p:
         p.start_battle(seed=1)
@@ -114,7 +130,7 @@ def row_taken(r, row):
         L.battle_equal(r, row, p)
 
 
-ROWS = {"two": row_two, "three": row_three, "hangs": row_hangs, "no_click": row_no_click, "taken": row_taken}
+ROWS = {"two": row_two, "three": row_three, "hangs": row_hangs, "no_click": row_no_click, "both": row_both, "taken": row_taken}
 
 
 def main():
