@@ -248,6 +248,7 @@
   "test_lobby_many_players": 60.0,
   "test_lobby_polish": 16.1,
   "test_lobby_ready": 32.0,
+  "test_lobby_seat_moves": 25.0,
   "test_lost_base_event_rewards": 70.2,
   "test_lost_room": 51.0,
   "test_manual_promotion": 56.4,

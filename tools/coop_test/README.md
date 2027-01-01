@@ -118,6 +118,7 @@ test reads from a save, a log or a report has the real number, that is
 - `test_host_name_new_campaign.py` - a new campaign is hosted under the saved name without a visit to the server list, a saved campaign under the name of its host.
 - `test_save_many_players.py` - a campaign with three or four players is saved at a format of its own, two-player saves keep theirs.
 - `test_lobby_many_players.py` - four games: the same four rows on every machine, READY of each, who gets a window and who a chat line at a join, a leave and a return, and four names in the save.
+- `test_lobby_seat_moves.py` - three games: the middle player leaves the lobby and the last one moves to that place, READY and DETAILS go with the player.
 - `test_resume_many_players.py` - three games, Shared and Separate: the resumed lobby waits for everybody of the save and refuses a stranger and a name that is taken.
 - `test_chat_many_players.py` - four games: each line once on every machine, chat of the own side, a long line, a player who left.
 - `test_custom_battle_many_squads.py` - three games: every player brings a soldier to a custom battle.
