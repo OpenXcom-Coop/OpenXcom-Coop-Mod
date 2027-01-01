@@ -385,7 +385,8 @@ class Run:
             lob.settings = True
             return (0,), 8, "the host opens the battle settings"
         if rng.random() < 0.5:
-            h.ok({"cmd": "newbattle_coop"})
+            if not h.cmd({"cmd": "newbattle_coop", "top": True}).get("ok"):
+                return None                 # the window about a player who has just left is over the button
             h.wait_for("the lobby", lambda: session.top_state(h) == "LobbyMenu" or None)
             lob.settings = False
             return (0,), 8, "the host comes back to the lobby"
