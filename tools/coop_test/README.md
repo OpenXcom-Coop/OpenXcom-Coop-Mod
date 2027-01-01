@@ -152,6 +152,8 @@ nobody asked for a repair, no window stays and the clock runs. Modes: `shared`,
 `separate` and `pvp` (`--sides XAXA`: seats 2 and 4 play the aliens). `--months`,
 `--seed` as above. Start it by hand, no runner takes it. What every player did is
 in `evening.txt` next to the host's log.
+`--line udp`, `direct` or `relay` connects the players over UDP or through a public room,
+`--bad` and `--cuts 5` make it a bad line (`evening_line.py`).
 
 ## Tests
 
