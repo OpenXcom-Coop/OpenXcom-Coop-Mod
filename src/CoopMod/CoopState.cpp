@@ -2318,9 +2318,10 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 	if (!game || !base)
 		return;
 	const std::vector<std::pair<int, std::string>> squads = coopCustomBattleSquadSoldiers();
+	coopNoteHostCrewLeftOut(0);
 	if (squads.empty())
 		return;
-	int merged = 0, full = 0, aliens = 0;
+	int merged = 0, full = 0, aliens = 0, hostLeftOut = 0;
 	// The places of the craft are dealt to the players in turn, the host first, and every player's own EQUIP CRAFT
 	// offers that share. Without shares (the option for an uneven crew) the squads fill what the host's crew leaves.
 	const int capacity = craft ? craft->getMaxUnitsClamped() : 0;
@@ -2356,6 +2357,7 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 				if (last->getCraft() != craft)
 					continue;
 				last->setCraft(nullptr);
+				++hostLeftOut;
 				hostUsed -= last->getArmor()->getTotalSize();
 				room = capacity - craft->getSpaceUsed();
 			}
@@ -2383,6 +2385,7 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 		squadUsed[entry.first] += size;
 		++merged;
 	}
+	coopNoteHostCrewLeftOut(hostLeftOut);
 	Log(LOG_INFO) << "[coop-skirmish] host: " << merged << " soldier(s) of the clients' squads on the "
 		<< (craft ? "craft" : "base") << (full ? ", " + std::to_string(full) + " left out (no room)" : std::string())
 		<< (aliens ? ", " + std::to_string(aliens) + " left out (their player is on the aliens)" : std::string());

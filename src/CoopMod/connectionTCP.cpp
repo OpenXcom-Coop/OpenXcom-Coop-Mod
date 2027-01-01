@@ -284,6 +284,10 @@ static void coopTakeHostOptions(Game* game, const Json::Value& o)
 static std::map<int, std::vector<std::string>> g_customBattleSquads;
 // coop: CLIENT - the last custom_battle_squad payload put on the wire ("" = none yet).
 static std::string g_customBattleSquadSent;
+// coop: CLIENT - the soldiers in that payload. HOST - the soldiers of its own crew that made room for the squads.
+static int g_customBattleSquadSize = 0;
+static int g_hostCrewLeftOut = 0;
+void coopNoteHostCrewLeftOut(int soldiers) { g_hostCrewLeftOut = soldiers; }
 // how much space does the host have in the craft?
 int _hostSpace;
 
@@ -851,6 +855,7 @@ void CoopSession::resetSession()
 	customBattleSquadChosen = false;
 	g_customBattleSquads.clear();
 	g_customBattleSquadSent.clear();
+	g_customBattleSquadSize = g_hostCrewLeftOut = 0;
 	CoopStreams::stopAll(); // a world that was still arriving ends with the session
 	customBattleResumePending = false;
 	customBattleResumeLoading = false;
@@ -921,6 +926,7 @@ void CoopSession::onClientDrop()
 		customBattleSquadChosen = false;
 		g_customBattleSquads.clear();
 		g_customBattleSquadSent.clear();
+		g_customBattleSquadSize = g_hostCrewLeftOut = 0;
 	}
 }
 
@@ -17961,13 +17967,12 @@ int busyOwnerSeat()
 	if (g_coopClientRunningActionId != 0)
 		return me;  // MY admitted action is what is running - not waiting on anyone
 
-	// In a co-op battle with parallel turns (parallelTurnActive(): never PvP, never the baton mode) - ANOTHER seat's
-	// action that this client is applying names that seat for as long as it runs here: the oldest open one
+	// In a battle with parallel turns (never the baton mode) - the action of ANOTHER seat of this player's side
+	// that this client is applying names that seat for as long as it runs here: the oldest open one
 	// (g_coopClientOpenActor, from its first non-consequence ev to its bt_action_end) whose unit a seat commands, by the
-	// HOST arm's commander rule above. A unit no seat commands (the AI's) names nobody; this seat's own units are
-	// skipped, so a held order keeps the bridge below.
-	const int gamemode = connectionTCP::getCoopGamemode();
-	if (gamemode != 2 && gamemode != 3 && coopBattleAuthority().turnMode.load() == CoopTurnMode::Parallel)
+	// HOST arm's commander rule above. A unit no seat commands (the AI's) names nobody; an opponent's and this seat's
+	// own units are skipped, so a held order keeps the bridge below.
+	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Parallel)
 	{
 		SavedBattleGame* save = connectionTCP::getStaticBattle();
 		for (const auto& rec : g_coopClientOpenActor)
@@ -17979,7 +17984,7 @@ int busyOwnerSeat()
 			if (actor->getFaction() != actor->getOriginalFaction())
 				commander = findUnitById(save, actor->getMindControllerId());
 			const int seat = commander ? (int)commander->getCoopSeat() : 0;
-			if (seat >= 0 && seat != me)
+			if (seat >= 0 && seat != me && coopBattleAuthority().factionOf(seat) == coopBattleAuthority().factionOf(me))
 				return seat;
 		}
 	}
@@ -30757,6 +30762,10 @@ std::string waitBannerText(BattlescapeState* bs)
 		}
 		if (owner < 0 || owner == me)
 			return std::string();
+		// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
+		if (coopBattleAuthority().seatCount() > 2
+			&& coopBattleAuthority().factionOf(owner) != coopBattleAuthority().factionOf(me))
+			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
 		if (name.empty())
 			return std::string();
@@ -31214,6 +31223,25 @@ void showSpectatorMode()
 	// same reasoning as showEquipFrozen() - an entry notice, not an answer, so it
 	// keeps its documented until-replaced lifetime and is not dwell-cleared.
 	showRefusalKey("STR_COOP_SPECTATOR_MODE", BannerClass::Notice);
+}
+
+void showSquadLeftOut(SavedBattleGame* battle)
+{
+	BattlescapeState* bs = activeBattlescapeState();
+	const BattleAuthority& a = coopBattleAuthority();
+	if (!bs || !battle || battle->getTurn() > 1 || a.seatCount() <= 2
+		|| !bs->getGame()->getSavedGame() || bs->getGame()->getSavedGame()->getMonthsPassed() != -1)
+		return; // a campaign's craft, or a battle that goes on
+	int leftOut = g_hostCrewLeftOut;
+	if (!a.hostSim)
+	{
+		leftOut = g_customBattleSquadSize;
+		for (const BattleUnit* unit : *battle->getUnits())
+			leftOut -= unit && unit->getGeoscapeSoldier() && a.commandsUnit(unit, a.localSeat) ? 1 : 0;
+	}
+	g_hostCrewLeftOut = g_customBattleSquadSize = 0; // said once
+	if (leftOut > 0)
+		setBanner(bs, bs->getGame()->getLanguage()->getString("STR_COOP_SQUAD_LEFT_OUT", leftOut), BannerClass::Notice);
 }
 
 // Test/introspection: how many times freezeBattleInputUntilActive()
@@ -33648,6 +33676,7 @@ void selectOwnUnitAtEntry(Game* game)
 		return;
 
 	g_entrySelectDoneBattleId = battleId; // one-shot from here on
+	CoopBattleUi::showSquadLeftOut(battle);
 
 	// Already sitting on a unit this seat commands? Keep vanilla's choice - the
 	// only rule is that a seat never STARTS on a unit it cannot command.
@@ -38026,6 +38055,7 @@ void connectionTCP::sendCustomBattleSquad()
 			root["soldiers"].append(coopSerializeGuestSoldier(_game, soldier));
 	}
 	const std::string payload = root.toStyledString();
+	g_customBattleSquadSize = (int)root["soldiers"].size();
 	if (payload == g_customBattleSquadSent)
 		return;
 	g_customBattleSquadSent = payload;

@@ -239,6 +239,9 @@ void coopMergeGuestContributions(Game* game, Craft* craft);
 void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base);
 /// HOST: every client seat's chosen Custom Battle squad, as (seat, soldier YAML). Lives in connectionTCP.cpp.
 std::vector<std::pair<int, std::string>> coopCustomBattleSquadSoldiers();
+/// HOST: how many soldiers of its own crew coopMergeCustomBattleSquads() took off the craft. The host reads it when the
+/// battle starts (CoopBattleUi::showSquadLeftOut()). Lives in connectionTCP.cpp.
+void coopNoteHostCrewLeftOut(int soldiers);
 
 /**
  * A SEPARATE partner's
