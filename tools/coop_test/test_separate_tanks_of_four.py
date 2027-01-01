@@ -12,7 +12,8 @@ An alien ship lands at the third player's base, and then at the last player's. E
   mission  the second player's tank flies to a terror site in the host's Skyranger. In the battle and after it the tank is
            the second player's, in every game.
 
-With two or three games the bases are those of the second and the third player.
+With three games the bases are those of the second and the third player, with two games that of the second one. Two games
+have no other client, and the order of another player is left out.
 
 Exit 0 = every check passed. Any other rc is a failure.
 
@@ -110,13 +111,14 @@ def next_to(p, tank):
 
 def orders(p, owner, tanks):
     """A tank that has room next to it: first another client orders it, then its owner."""
-    other = next(n for n in range(1, p.players) if n != owner)
+    other = next((n for n in range(1, p.players) if n != owner), None)
     for tank in tanks:
         home = PB.pos(p.host, tank)
         PB.on_all(p, {"cmd": "battle_set_unit_state", "unit": tank, "tu": PB.FULL_TU})
         for dest in next_to(p, tank):
-            session.send_walk(p.seat(other), tank, dest)
-            time.sleep(STAYS_S)
+            if other is not None:
+                session.send_walk(p.seat(other), tank, dest)
+                time.sleep(STAYS_S)
             p.wait_battle_idle()
             at = {n: PB.pos(p.seat(n), tank) for n in range(p.players)}
             stayed = set(at.values()) == {home}
@@ -126,7 +128,8 @@ def orders(p, owner, tanks):
             except TimeoutError:        # a wall between the tiles
                 p.wait_battle_idle()
                 continue
-            check(f"orders, {p.bases[owner]}: player {other + 1}'s order does not move the tank", stayed, (home, at))
+            if other is not None:
+                check(f"orders, {p.bases[owner]}: player {other + 1}'s order does not move the tank", stayed, (home, at))
             check(f"orders, {p.bases[owner]}: player {owner + 1}'s order moves it, in every game", True)
             p.assert_battles_equal("after the tank's step")
             return
