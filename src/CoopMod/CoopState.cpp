@@ -38,11 +38,11 @@
 #include "../Geoscape/CraftErrorState.h"
 #include "../Engine/Language.h"
 #include "CoopState.h"
+#include "CoopNames.h"
+#include "CoopPlayers.h"
 #include "CoopLobby.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
-#include "CoopNames.h"
-#include "CoopPlayers.h"
 #include "DirectConnect.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateEcon.h"

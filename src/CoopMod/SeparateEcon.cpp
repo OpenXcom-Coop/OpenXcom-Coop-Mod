@@ -2,9 +2,9 @@
 
 #include "connectionTCP.h"
 #include "SharedEcon.h"
+#include "CoopSide.h"
 #include "CoopNet.h"
 #include "CoopPlayers.h"
-#include "CoopSide.h"
 #include "CraftSeats.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
