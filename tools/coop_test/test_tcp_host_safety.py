@@ -326,7 +326,7 @@ def row_seat(host, client, record):
     ensure(client)
     jc.to_menu(client)
     skirmish_client_at_browser(client)
-    # a silent one holds the seat while a player joins
+    # a silent one is there while a player joins
     silent, t0 = Stranger(key), time.time()
     time.sleep(0.3)
     client.ok({"cmd": "coop_push_connecting"})
@@ -337,7 +337,7 @@ def row_seat(host, client, record):
         fails.append("behind a silent connection the player gets %s, not the password prompt" % [outcome, last])
         silent.close()
         return fails
-    silent.answers(1, until_closed=True)
+    silent.answers(max(1.0, t0 + SILENT_LIMIT_S - time.time()), until_closed=True)
     if not silent.closed:
         fails.append("the silent connection is still open")
     # the player types for a while, and another one wants to join: nobody is kept out, and the typing goes on
@@ -460,9 +460,9 @@ def row_bad_udp_message(host, client, record):
                "password": "lan", "campaign": False})
     host.wait_for("the UDP session", lambda: (coop(host).get("coopSession") and coop(client).get("coopSession")) or None, timeout=40)
     client.ok({"cmd": "send_peer_text", "text": '[{"type":"PING"}]'})
-    code = ended(host, 2.0)
-    record["host"] = code or "alive"
-    return ["the host's game ended with %s" % code] if code else []
+    codes = {"host": ended(host, 2.0), "client": ended(client)}
+    record.update({who: code or "alive" for who, code in codes.items()})
+    return ["the %s's game ended with %s" % (who, code) for who, code in codes.items() if code]
 
 
 def row_bad_list(server, client, record):

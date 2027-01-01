@@ -70,6 +70,7 @@ struct Report
 	std::string zipPath;     ///< the report zip on this machine
 	std::string reportId;    ///< the desync's id, the same in both players' reports; empty for a crash
 	bool repaired = true;    ///< a desync: the automatic repair made both games match again
+	std::string player;      ///< a desync, on the host: the player whose copy was wrong; empty on that player's own machine
 	std::string githubUrl;   ///< REPORT ON GITHUB: a prefilled new-issue page
 	Outcome outcome = Outcome::Pending;
 	bool sentByPlayer = false; ///< SEND ONCE sent it (the notice then does not say "automatically")

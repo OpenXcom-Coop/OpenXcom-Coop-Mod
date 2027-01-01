@@ -5,9 +5,9 @@
  * instead of maintaining a second set of multiplayer variables.
  *
  * Integration model:
- *  - outgoing JSON still goes through the existing g_txQ queue
- *  - incoming ordered JSON still goes into the existing g_rxQ queue
- *  - connectionTCP::updateCoopTask() already drains g_rxQ and calls
+ *  - outgoing JSON comes from the queue of this connection (CoopLines)
+ *  - incoming ordered JSON goes to the queue of the game thread there
+ *  - connectionTCP::updateCoopTask() drains that queue and calls
  *    connectionTCP::onTCPMessage(stateString, obj), so UDP and TCP share the
  *    same packet execution path
  *  - static connectionTCP lobby/session variables are updated directly here
@@ -18,7 +18,7 @@
 #include "packet_link.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
-#include "../CoopJson.h"
+#include "../CoopLines.h"
 #include "../CoopThread.h"
 #include "connection_rendezvous_glue.h"
 #include "../BattleAuthority.h"
@@ -40,16 +40,11 @@
 namespace OpenXcom
 {
 
-// These are currently globals in the provided connectionTCP.cpp. They are kept
-// here to avoid changing all old TCP code at once. g_txQ and g_rxQ are declared
-// in connectionTCP.h, so do not redeclare them here with another type. New
-// connectionTCP static state, such as connectionTCP::session.sessionLocked, is
-// used directly below.
+// These are globals of connectionTCP.cpp. Newer state of it, such as
+// connectionTCP::session.sessionLocked, is used directly below.
 extern int onConnect;
 extern bool onTcpHost;
-extern bool clearPackets;
 extern bool coopSession;
-extern std::string current_ping;
 
 // One UDP transport for the current 2-player session.
 // If preferred, declare this as public static in connectionTCP.h:
@@ -58,6 +53,7 @@ extern std::string current_ping;
 static std::unique_ptr<connectionUDP> s_connectionUDP;
 static std::mutex s_udpPeerMutex; // it is started by the thread that has the other player, and stopped by the game's thread
 static bool s_udpEnabled = false;
+static std::atomic<unsigned> s_udpLine{0}; // the transport's connection in CoopLines
 static std::thread s_udpPingThread;
 static std::atomic<bool> s_udpPingStop(false);
 
@@ -68,12 +64,6 @@ static bool udpPausedBattleHeld()
 {
 	const BattleAuthority& a = coopBattleAuthority();
 	return a.hostSim.load() && a.peerAbsent.load() && a.phase.load() == CoopBattlePhase::Active;
-}
-
-static uint64_t nowMsForGlue()
-{
-	using namespace std::chrono;
-	return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 
 static std::string jsonToCompactString(const Json::Value& v)
@@ -120,57 +110,6 @@ static bool deriveDirectLanSession(const std::string& password,
 	return true;
 }
 
-static void sendUdpPingNow()
-{
-	Json::Value ping;
-	ping["type"] = "PING";
-	ping["ts"] = Json::UInt64(nowMsForGlue());
-	enqueueTx(jsonToCompactString(ping));
-}
-
-static void sendUdpPong(uint64_t ts)
-{
-	Json::Value pong;
-	pong["type"] = "PONG";
-	pong["ts"] = Json::UInt64(ts);
-	enqueueTx(jsonToCompactString(pong));
-}
-
-static bool handleUdpInternalPingPong(const std::string& msg)
-{
-	// Avoid parsing every gameplay JSON message just to check for legacy
-	// ping/pong packets. Most game packets use "state", not "type".
-	if (msg.find("\"type\":\"PING\"") == std::string::npos &&
-		msg.find("\"type\":\"PONG\"") == std::string::npos)
-	{
-		return false;
-	}
-
-	// What is no ping goes on to the game thread, which drops the partner for a message it cannot handle.
-	Json::Value obj;
-	if (!coopReadObject(msg, obj) || !obj.get("ts", Json::UInt64(0)).isUInt64())
-		return false;
-
-	if (obj["type"] == "PING")
-	{
-		sendUdpPong(obj.get("ts", Json::UInt64(0)).asUInt64());
-		return true;
-	}
-
-	if (obj["type"] == "PONG")
-	{
-		const uint64_t sent = obj.get("ts", Json::UInt64(0)).asUInt64();
-		if (sent != 0)
-		{
-			const uint64_t rtt = nowMsForGlue() - sent;
-			current_ping = std::to_string(static_cast<unsigned long long>(rtt));
-		}
-		return true;
-	}
-
-	return false;
-}
-
 static void startUdpPingThread()
 {
 	s_udpPingStop.store(false);
@@ -190,6 +129,7 @@ static void startUdpPingThread()
                 DebugLog("connectionUDP: peer disconnected / UDP worker stopped\n");
                 if (s_connectionUDP->whyLinkEnded() == "daily_limit")
                     coopNoteConnectionEnd("The relay has reached today's free limit.\nIt resets at midnight UTC.");
+                CoopLines::close(s_udpLine);
                 handleUdpRemotePeerLost();
                 return;
             }
@@ -201,7 +141,7 @@ static void startUdpPingThread()
             {
                 const uint64_t rtt = s_connectionUDP->currentRttMs();
                 if (rtt != 0)
-                    current_ping = std::to_string(static_cast<unsigned long long>(rtt));
+                    CoopLines::setPing(s_udpLine, static_cast<unsigned>(rtt));
             }
 
             std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -290,7 +230,10 @@ bool startUdpPeer(const std::string& remoteHost,
 	// being delivered after a new peer joins.
 	// the relist rejoin still drops the old peer's queues, but a held
 	// paused battle keeps its authority, so offerRejoinBattle() finds it still paused.
+	CoopLines::close(s_udpLine);
 	clearNetworkSessionQueues(!udpPausedBattleHeld());
+	const unsigned line = CoopLines::open(!isHost, true);
+	s_udpLine = line;
 
 	s_connectionUDP.reset(new connectionUDP());
 	coopNoteConnectionEnd(std::string());
@@ -307,25 +250,15 @@ bool startUdpPeer(const std::string& remoteHost,
 	cfg.portGuessRadius = 32;
 	cfg.link = link;
 
-	// TX: read exactly the same queue that TCP used, then the geoscape conflation
-	// slots (the two full-state think() heartbeats bypass g_txQ; without this the
-	// "time"/"target_positions" snapshots never go out over UDP, freezing the
-	// host clock — see connectionTCP drainSnapshotsInto for the TCP counterpart).
-	cfg.popTx = [](std::string& out) -> bool
+	cfg.popTx = [line](std::string& out) -> bool
 	{
-		if (g_txQ.pop(out))
-			return true;
-		return popSnapshot(out);
+		return CoopLines::next(line, out);
 	};
 
-	// RX: write exactly the same queue that connectionTCP::updateCoopTask()
-	// already reads before calling connectionTCP::onTCPMessage(...).
-	cfg.pushRx = [](std::string&& msg) -> bool
+	cfg.pushRx = [line](std::string&& msg) -> bool
 	{
-		if (handleUdpInternalPingPong(msg) || isLeaveAnswer(msg))
-			return true;
-
-		return queueReceived(std::move(msg));
+		takeLineMessage(line, std::move(msg));
+		return true;
 	};
 
 	cfg.log = [](const std::string& s)
@@ -349,6 +282,7 @@ bool startUdpPeer(const std::string& remoteHost,
 		}
 
 		s_connectionUDP.reset();
+		CoopLines::close(line);
 		s_udpEnabled = false;
 		onConnect = -3;
 		return false;
@@ -502,6 +436,7 @@ void stopUdpPeer()
 		s_connectionUDP->stop();
 		s_connectionUDP.reset();
 	}
+	CoopLines::close(s_udpLine);
 
 	// Drop any queued gameplay packets from the old peer.
 	// the queues still drop, but a held paused battle keeps its
@@ -515,15 +450,6 @@ void stopUdpPeer()
 	s_udpEnabled = false;
 }
 
-void clearAllReceivedUDPPackets()
-{
-	clearNetworkSessionQueues();
-
-	if (s_connectionUDP)
-		s_connectionUDP->clearQueues();
-}
-
-// Optional compatibility wrappers for older call sites from the previous draft.
 bool startCoopUdpPeer(const std::string& remoteHost,
 					  uint16_t remotePort,
 					  uint16_t localPort,
