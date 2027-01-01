@@ -1,10 +1,10 @@
-"""Regression test: Separate campaign geoscape events belong to the month's
-rotation owner, and their popup, report and rewards reach that player only.
+"""Regression test: Separate campaign geoscape events belong to the player who
+fulfils their script, and their popup, report and rewards reach that player only.
 
 The Separate campaign is one host-owned world. Each month the host runs the
-event scripts once, for ONE player in rotation (SeparateEcon
-CampaignData::nextMissionOwner). The event belongs to that
-player: its popup and its report appear only on the owner's machine, its funds go
+event scripts once and asks every player, one player later first each month (SeparateEcon
+CampaignData::monthPlayers). The event belongs to the first
+player who fulfils its script: its popup and its report appear only on the owner's machine, its funds go
 to the owner's wallet and its research to the owner (with Shared Research: the
 canonical list, so both players learn it). The other player gets nothing.
 
@@ -18,7 +18,7 @@ minutes; rows that need a fire shorten the host's countdown.
 
 Session 1 (Shared Research on):
   month-0 owner: the month-0 certain event is scheduled once, owned by the first
-     player of the rotation (sorted roster: ClientPlayer).
+     player asked (sorted roster: ClientPlayer).
   one schedule: the client's view lists the same events (name, countdown, owner).
   one random pick: exactly one of RANDOM_A/B is scheduled, owned by the same
      player.
@@ -26,15 +26,15 @@ Session 1 (Shared Research on):
      machine only; 100000 into the owner's wallet only; its topic reaches both
      players through the canonical list; no "Research Completed" popup anywhere.
   next owner: both players know STR_COOP_EV_TRIGGER: at month 1 STR_COOP_EV_COND
-     belongs to the next player in the rotation (HostPlayer) and fires for that
+     belongs to the player asked first that month (HostPlayer) and fires for that
      player only, under the same owner-only rules.
 Session 2 (private research):
   owner only: the certain event fires for its owner: its topic goes to the
      owner's profile only (both machines), the global list is unchanged, and the
      wallet and popup rules are the same as in session 1.
-  owner's trigger: at month 1 (owner HostPlayer) only HostPlayer's profile holds
+  owner's trigger: at month 1 only HostPlayer's profile holds
      STR_COOP_EV_TRIGGER_HOST and only ClientPlayer's holds STR_COOP_EV_TRIGGER:
-     STR_COOP_EV_COND_HOST is scheduled for HostPlayer, STR_COOP_EV_COND is not;
+     STR_COOP_EV_COND_HOST is scheduled for HostPlayer, STR_COOP_EV_COND for ClientPlayer;
      COND_HOST's topic goes to HostPlayer's profile only.
   research side effects (both sessions): STR_COOP_EV_EFFECTS grants a topic
      whose research side effects raise COOP_EV_COUNTER, schedule
@@ -66,7 +66,7 @@ import separate_campaign_fixture as sep  # noqa: E402
 MOD = os.path.join(HERE, "mods", "Coop_EventSync_Test")
 CERTAIN, COND, COND_HOST = "STR_COOP_EV_CERTAIN", "STR_COOP_EV_COND", "STR_COOP_EV_COND_HOST"
 RANDOM = {"STR_COOP_EV_RANDOM_A", "STR_COOP_EV_RANDOM_B"}
-PLAYERS = ("ClientPlayer", "HostPlayer")  # rotation order (sorted roster)
+PLAYERS = ("ClientPlayer", "HostPlayer")  # the order in which they are asked (sorted roster)
 REWARD = 100000
 
 
@@ -417,7 +417,7 @@ def session_private(results):
         he = events(host)
         if COND_HOST not in he:
             raise Inconclusive(f"owner's trigger: host did not schedule {COND_HOST} at month 1: {he}")
-        ok_sched = he[COND_HOST][1] == owner1 and COND not in he
+        ok_sched = he[COND_HOST][1] == owner1 and he.get(COND, (0, ""))[1] == owner0
         ok_fire, detail = fire(host, client, COND_HOST, "owner's trigger", False)
         results["owner's trigger, private research"] = (
             ok_sched and ok_fire, f"month-1 events={he} {detail}")
@@ -453,7 +453,7 @@ def main():
         sys.exit(2)  # a precondition miss fails the run
     if not all(ok for ok, _ in results.values()):
         sys.exit(2)
-    print("PASS: Separate events belong to the month's rotation owner")
+    print("PASS: Separate events belong to the player who fulfils their script")
     sys.exit(0)
 
 

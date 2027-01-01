@@ -181,8 +181,12 @@ class Medals(scores_test.Run):
         self.shoot(owner, craft, ufo, pilot, closing=False)
         reading = geo.top_state(self.client).split("::")[-1]
         time.sleep(1)
-        geo.drain_popups(self.client)
-        geo.wait_both_ready(self.host, self.client)
+
+        def on_the_globe():
+            # the craft stands at the fallen UFO, and a landing question that nobody answers comes back every 5 seconds
+            self.close_popups()
+            return geo.both_ready(self.host, self.client) or None
+        self.host.wait_for("both players on the globe", on_the_globe, timeout=90, interval=0.1)
         self.compare_diaries("late", lambda d: d[pilot][0] == 1 and d[pilot][2] == [],
                              [] if reading == REPORT else [f"setup: the second player was on {reading}"])
 

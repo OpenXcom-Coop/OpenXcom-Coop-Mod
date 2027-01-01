@@ -608,8 +608,8 @@ Json::Value pendingIntent();
 /// goes first (`served`); without that field this returns -1 and the presenter falls
 /// back to the generic busy row.
 /// Before that
-/// bridge, in a co-op battle with parallel turns (never PvP, never the baton mode), the oldest open action of
-/// ANOTHER seat that this client is applying - from its first non-consequence ev to its bt_action_end - names
+/// bridge, in a battle with parallel turns (never the baton mode), the oldest open action of
+/// ANOTHER seat of this player's side that this client is applying - from its first non-consequence ev to its bt_action_end - names
 /// the seat that commands its unit (the HOST arm's rule); a unit no seat commands names nobody.
 int busyOwnerSeat();
 
@@ -907,6 +907,9 @@ bool coopFatalVoteHolds(const char* held = nullptr);
 /// HOST - -1 unless the vote is open; else the lowest partner voter seat still
 /// deciding (busyOwnerSeat names it), or 0 when none is (the covered driver stands still on >= 0).
 int coopFatalVoteOpen();
+/// All voters of the open fatal-wounds vote who have not answered yet, this machine's player included. Empty when no vote
+/// is open.
+std::vector<int> coopFatalVoteMissing();
 
 /// TEST-ONLY - the abort vote's
 /// probe record (TestServer event_state `abortVote`, both machines). Session-lifetime and zero-valued until the vote

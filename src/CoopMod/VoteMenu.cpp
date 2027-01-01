@@ -32,16 +32,14 @@ VoteMenu::VoteMenu(
 	const std::string &action,
 	const std::string &title,
 	const std::string &question,
-	int totalPlayers,
+	const std::vector<int> &voters,
 	int requiredYesVotes,
 	const VotePlayerNames &playerNames,
 	std::uint32_t remainingMilliseconds)
 	: _voteId(voteId),
 	  _localSeat(connectionTCP::localSeat()),
-	  _totalPlayers(std::max(1, totalPlayers)),
-	  _requiredYesVotes(std::max(1, requiredYesVotes)),
-	  _votes(static_cast<std::size_t>(std::max(1, totalPlayers)), VoteSession::NOT_VOTED),
-	  _playerNames(static_cast<std::size_t>(std::max(1, totalPlayers))),
+	  _voters(voters),
+	  _playerNames(playerNames),
 	  _submitted(false),
 	  _finished(false),
 	  _locallyTimedOut(false),
@@ -49,14 +47,9 @@ VoteMenu::VoteMenu(
 	  _lastDisplayedSeconds(-1),
 	  _noDeadline(remainingMilliseconds == VoteSession::NO_DEADLINE_MS)
 {
-	// The host sends a name snapshot together with vote_start. Copy it once so
+	// The host sends a name snapshot together with vote_start. It was copied above so
 	// later save swaps or lobby teardown cannot turn the rows back into generic
 	// PLAYER 1 / PLAYER 2 labels while the vote popup is still open.
-	const std::size_t nameCount = std::min(_playerNames.size(), playerNames.size());
-	for (std::size_t i = 0; i < nameCount; ++i)
-	{
-		_playerNames[i] = playerNames[i];
-	}
 
 	_screen = false;
 
@@ -108,9 +101,12 @@ VoteMenu::VoteMenu(
 
 	_txtRule->setSmall();
 	_txtRule->setAlign(ALIGN_CENTER);
-	_txtRule->setText(
-		"STRICT MAJORITY: " + std::to_string(_requiredYesVotes) +
-		" OF " + std::to_string(_totalPlayers) + " YES VOTES");
+	if (VoteSession::needsEverybody(action))
+		_txtRule->setText(tr("STR_COOP_VOTE_EVERYBODY"));
+	else
+		_txtRule->setText(
+			"STRICT MAJORITY: " + std::to_string(requiredYesVotes) +
+			" OF " + std::to_string(_voters.size()) + " YES VOTES");
 
 	_txtPlayers->setSmall();
 	_txtPlayers->setAlign(ALIGN_CENTER);
@@ -175,6 +171,11 @@ void VoteMenu::think()
 	}
 }
 
+std::string VoteMenu::getRuleText() const
+{
+	return _txtRule ? _txtRule->getText() : std::string();
+}
+
 std::string VoteMenu::getPlayerRowsText() const
 {
 	return _txtPlayers ? _txtPlayers->getText() : std::string();
@@ -209,19 +210,25 @@ std::string VoteMenu::playerName(int seat) const
 	return name;
 }
 
+int VoteMenu::vote(int seat) const
+{
+	const int value = seat >= 0 && seat < static_cast<int>(_votes.size())
+		? _votes[static_cast<std::size_t>(seat)]
+		: VoteSession::NOT_VOTED;
+	return value == VoteSession::VOTED_YES || value == VoteSession::VOTED_NO ? value : VoteSession::NOT_VOTED;
+}
+
 void VoteMenu::refreshPlayerRows()
 {
 	std::ostringstream rows;
-	for (int seat = 0; seat < _totalPlayers; ++seat)
+	for (int seat : _voters)
 	{
-		if (seat != 0)
+		if (seat != _voters.front())
 		{
 			rows << '\n';
 		}
 
-		const int value = seat < static_cast<int>(_votes.size())
-			? _votes[static_cast<std::size_t>(seat)]
-			: VoteSession::NOT_VOTED;
+		const int value = vote(seat);
 
 		rows << playerName(seat);
 		if (seat == _localSeat)
@@ -255,13 +262,13 @@ void VoteMenu::refreshStatus()
 
 	int yesVotes = 0;
 	int noVotes = 0;
-	for (int vote : _votes)
+	for (int seat : _voters)
 	{
-		if (vote == VoteSession::VOTED_YES)
+		if (vote(seat) == VoteSession::VOTED_YES)
 		{
 			++yesVotes;
 		}
-		else if (vote == VoteSession::VOTED_NO)
+		else if (vote(seat) == VoteSession::VOTED_NO)
 		{
 			++noVotes;
 		}
@@ -331,19 +338,9 @@ void VoteMenu::btnCloseClick(Action *)
 
 void VoteMenu::setVotes(const std::vector<int> &votes)
 {
-	_votes.assign(static_cast<std::size_t>(_totalPlayers), VoteSession::NOT_VOTED);
-	const std::size_t count = std::min(_votes.size(), votes.size());
-	for (std::size_t i = 0; i < count; ++i)
-	{
-		const int value = votes[i];
-		if (value == VoteSession::VOTED_YES || value == VoteSession::VOTED_NO)
-		{
-			_votes[i] = value;
-		}
-	}
+	_votes = votes;
 
-	if (_localSeat >= 0 && _localSeat < static_cast<int>(_votes.size())
-		&& _votes[static_cast<std::size_t>(_localSeat)] != VoteSession::NOT_VOTED)
+	if (vote(_localSeat) != VoteSession::NOT_VOTED)
 	{
 		_submitted = true;
 		_btnYes->setVisible(false);
